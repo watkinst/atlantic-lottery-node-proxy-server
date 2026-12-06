@@ -16,14 +16,12 @@ const UPSTREAM_TIMEOUT_MS = 10 * 1000
 
 class ApiError extends Error {
   statusCode: number
-  cause?: unknown
 
   constructor(statusCode: number, message: string, cause?: unknown) {
-    super(message)
+    super(message, cause === undefined ? undefined : { cause })
 
     this.name = new.target.name
     this.statusCode = statusCode
-    if (cause !== undefined) this.cause = cause
   }
 }
 

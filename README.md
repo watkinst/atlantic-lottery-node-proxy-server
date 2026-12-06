@@ -5,14 +5,18 @@ A node proxy server for the Canadian Atlantic Lottery API
 Creating a way to access the Atlantic Lottery API from within an application making requests through a browser. This node proxy server sets the **Access-Control-Allow-Origin** header to "*" in order to prevent CORS errors when accessing the API. It also provides a simplified API for hitting the more verbose Atlantic Lottery API endpoints.
 
 ## Requirements
-Node.js 18 or later
+Node.js 26 or later. If you use [nvm](https://github.com/nvm-sh/nvm), run `nvm use` in the project directory to switch to the version in `.nvmrc`.
 
 ## Installation
 1. Clone the repository to your local machine
 1. cd into the cloned directory and execute `npm install` in a terminal
 
 ## Usage
-Execute `npm start` in a terminal to start the server, or use `npm run dev` to start the server with auto-reload (tsx watch) enabled when files change. The server listens on port 3001 by default; set the `PORT` environment variable to use a different port (e.g. `PORT=8080 npm start`). Preface each of the endpoints below with `localhost:3001` when running the server locally.
+Execute `npm start` in a terminal to start the server, or use `npm run dev` to start the server with auto-reload (tsx watch) enabled when files change. To run the compiled JavaScript instead, execute `npm run build` followed by `npm run start:prod`.
+
+tsx does not type-check, so run `npm run typecheck` to check for TypeScript errors.
+
+The server listens on port 3001 by default; set the `PORT` environment variable to use a different port (e.g. `PORT=8080 npm start`). Preface each of the endpoints below with `localhost:3001` when running the server locally.
 
 There are 5 simplified endpoints available:
 
