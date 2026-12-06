@@ -1,5 +1,4 @@
 import express, { Request, Response, NextFunction } from 'express'
-import axios from 'axios'
 import { IDrawDatesResponseData } from './models/draw-dates-response-data'
 import { IDrawData } from './models/draw-data'
 import { IDrawDate } from './models/draw-date'
@@ -11,31 +10,20 @@ app.use((req, res, next) => {
 })
 app.disable('x-powered-by')
 
-const PORT = 3001
+const PORT = Number(process.env.PORT) || 3001
 const URL_BASE = 'https://dsc.alc.ca/api/winning_numbers'
-const VALID_GAMES = [
-  'Atlantic49',
-  'Bucko',
-  'DailyGrand',
-  'HitorMiss',
-  'KenoAtlantic',
-  'Lotto4',
-  'Lotto649',
-  'LottoMax',
-  'Pik4',
-  'PokerLotto',
-  'SalsaBingo',
-  'ShaBam'
-]
+const UPSTREAM_TIMEOUT_MS = 10 * 1000
 
 class ApiError extends Error {
   statusCode: number
+  cause?: unknown
 
-  constructor(statusCode: number, message: string) {
+  constructor(statusCode: number, message: string, cause?: unknown) {
     super(message)
 
     this.name = new.target.name
     this.statusCode = statusCode
+    if (cause !== undefined) this.cause = cause
   }
 }
 
@@ -69,6 +57,7 @@ const DRAW_DATES_TTL_MS = 10 * MINUTE_MS
 const RECENT_DRAW_TTL_MS = 10 * MINUTE_MS // Recent results may still be edited (e.g. prize breakdowns)
 const PAST_DRAW_TTL_MS = DAY_MS
 const RECENT_DRAW_WINDOW_MS = 7 * DAY_MS
+const VALID_GAMES_TTL_MS = 60 * MINUTE_MS
 const MAX_CONCURRENT_UPSTREAM_REQUESTS = 5
 const CACHE_SWEEP_INTERVAL_MS = 10 * MINUTE_MS
 
@@ -138,13 +127,57 @@ const mapWithConcurrency = async <T, R>(items: T[], limit: number, fn: (item: T)
 }
 
 /**
+ * Fetches a path from the Atlantic Lottery API and parses the JSON response
+ * @template T
+ * @param {string} path Path relative to URL_BASE, e.g. '/latest'
+ * @returns {Promise<T>} The parsed response body
+ * @throws {ApiError} 404 if the Atlantic Lottery API returns 404, 504 if it does not respond
+ * within UPSTREAM_TIMEOUT_MS, or 502 for any other failure
+ */
+const fetchJson = async <T>(path: string): Promise<T> => {
+  try {
+    const response = await fetch(`${URL_BASE}${path}`, { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) })
+
+    if (!response.ok) {
+      await response.body?.cancel() // Release the connection, since the body is not needed
+
+      if (response.status === 404) throw new ApiError(404, 'Not found at the Atlantic Lottery API.')
+
+      throw new Error(`Atlantic Lottery API responded with status ${response.status}`)
+    }
+
+    return await response.json() as T
+  } catch (error) {
+    if (error instanceof ApiError) throw error
+
+    // AbortSignal.timeout() rejects with a DOMException named 'TimeoutError'
+    if ((error as { name?: unknown })?.name === 'TimeoutError') {
+      throw new ApiError(504, 'The Atlantic Lottery API did not respond in time.', error)
+    }
+
+    throw new ApiError(502, 'The Atlantic Lottery API could not be reached or returned an error.', error)
+  }
+}
+
+/**
+ * Gets the names of the games the Atlantic Lottery API currently has results for, cached for VALID_GAMES_TTL_MS
+ * @returns {Promise<string[]>} Game names in alphabetical order, e.g. ['Atlantic49', 'Bucko', ...]
+ */
+const getValidGames = (): Promise<string[]> => {
+  return cached('valid_games', VALID_GAMES_TTL_MS, async () => {
+    const latest = await fetchJson<IDrawData[]>('/latest')
+    return [...new Set(latest.map(draw => draw.game))].sort()
+  })
+}
+
+/**
  * Fetches the available draw dates for a game, cached for DRAW_DATES_TTL_MS
  * @param {string} game A valid game name, e.g. 'Lotto649'
  * @returns {Promise<string[]>} Draw dates formatted as YYYY-MM-DD, newest first
  */
 const getFormattedDrawDates = (game: string): Promise<string[]> => {
   return cached(`draw_dates:${game}`, DRAW_DATES_TTL_MS, async () => {
-    const { data } = await axios.get<IDrawDatesResponseData>(`${URL_BASE}/draw_dates/${game}`)
+    const data = await fetchJson<IDrawDatesResponseData>(`/draw_dates/${game}`)
     return data.draw_dates.map((drawDate: IDrawDate) => {
       return getDateAsISOString(drawDate.draw_date).slice(0, 10) // returns YYYY-MM-DD
     })
@@ -164,7 +197,7 @@ const getFormattedDraw = (game: string, date: string): Promise<IDrawData> => {
   const ttlMs = isRecent ? RECENT_DRAW_TTL_MS : PAST_DRAW_TTL_MS
 
   return cached(`draw:${game}:${date}`, ttlMs, async () => {
-    const { data } = await axios.get<IDrawData[]>(`${URL_BASE}/draw/${game}/${date}`)
+    const data = await fetchJson<IDrawData[]>(`/draw/${game}/${date}`)
 
     if (!data[0]) throw new ApiError(404, `No ${game} draw found for ${date}.`)
 
@@ -198,19 +231,8 @@ const getFormattedDrawData = (drawData: IDrawData): IDrawData => {
  * @returns {ApiError} The error itself if it is already an ApiError, otherwise a new one with the matching status
  */
 const toApiError = (error: unknown): ApiError => {
+  // Includes Atlantic Lottery API failures, which fetchJson already converts to ApiErrors
   if (error instanceof ApiError) return error
-
-  if (axios.isAxiosError(error)) {
-    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
-      return new ApiError(504, 'The Atlantic Lottery API did not respond in time.')
-    }
-
-    if (error.response?.status === 404) {
-      return new ApiError(404, 'Not found at the Atlantic Lottery API.')
-    }
-
-    return new ApiError(502, 'The Atlantic Lottery API could not be reached or returned an error.')
-  }
 
   // Errors raised by Express itself (e.g. a malformed URL) carry a 4xx status that is safe to show the client
   const { status, message } = error as { status?: unknown, message?: unknown }
@@ -242,25 +264,26 @@ const errorHandler = (error: unknown, req: Request, res: Response, next: NextFun
 }
 
 /**
- * Validates the :game parameter for every route that has one, before the route handler runs
+ * Validates the :game parameter for every route that has one, before the route handler runs.
+ * Valid games come from the Atlantic Lottery API, so new games are supported automatically.
  */
-app.param('game', (_req, _res, next, game: string) => {
-  if (!VALID_GAMES.includes(game)) {
-    return next(new ApiError(400, `Invalid game! Please use one of: ${VALID_GAMES.join(', ')}.`))
-  }
+app.param('game', async (_req, _res, next, game: string) => {
+  const validGames = await getValidGames()
+
+  if (!validGames.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${validGames.join(', ')}.`)
 
   next()
 })
 
 app.get('/latest', async (_req, res) => {
-  const { data } = await axios.get<IDrawData[]>(`${URL_BASE}/latest`)
+  const latest = await fetchJson<IDrawData[]>('/latest')
 
-  res.send(data.map(getFormattedDrawData))
+  res.send(latest.map(getFormattedDrawData))
 })
 
 app.get('/latest/:game', async (req, res) => {
   const { game } = req.params
-  const { data } = await axios.get<IDrawData[]>(`${URL_BASE}/latest/${game}`)
+  const data = await fetchJson<IDrawData[]>(`/latest/${game}`)
 
   if (!data[0]) throw new ApiError(404, `No latest ${game} draw found.`)
 
