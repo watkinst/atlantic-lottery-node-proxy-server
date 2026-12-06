@@ -1,5 +1,5 @@
 import express, { Request, Response, NextFunction } from 'express'
-import axios, { AxiosResponse } from 'axios'
+import axios from 'axios'
 import { IDrawDatesResponseData } from './models/draw-dates-response-data'
 import { IDrawData } from './models/draw-data'
 import { IDrawDate } from './models/draw-date'
@@ -11,9 +11,9 @@ app.use((req, res, next) => {
 })
 app.disable('x-powered-by')
 
-const port = 3001
-const urlBase = 'https://dsc.alc.ca/api/winning_numbers'
-const validGames = [
+const PORT = 3001
+const URL_BASE = 'https://dsc.alc.ca/api/winning_numbers'
+const VALID_GAMES = [
   'Atlantic49',
   'Bucko',
   'DailyGrand',
@@ -63,13 +63,120 @@ const getDateAsISOString = (date: string): string => {
   return `${localWallClock}${sign}${offsetHours}:${offsetMinutes}`
 }
 
-const getFormattedDrawDates = async (game: string): Promise<string[]> => {
-  const { data } = await axios.get<IDrawDatesResponseData>(`${urlBase}/draw_dates/${game}`)
-  return data.draw_dates.map((drawDate: IDrawDate) => {
-    return getDateAsISOString(drawDate.draw_date).slice(0, 10) // returns YYYY-MM-DD
+const MINUTE_MS = 60 * 1000
+const DAY_MS = 24 * 60 * MINUTE_MS
+const DRAW_DATES_TTL_MS = 10 * MINUTE_MS
+const RECENT_DRAW_TTL_MS = 10 * MINUTE_MS // Recent results may still be edited (e.g. prize breakdowns)
+const PAST_DRAW_TTL_MS = DAY_MS
+const RECENT_DRAW_WINDOW_MS = 7 * DAY_MS
+const MAX_CONCURRENT_UPSTREAM_REQUESTS = 5
+const CACHE_SWEEP_INTERVAL_MS = 10 * MINUTE_MS
+
+const cache = new Map<string, { expiresAt: number, value: Promise<unknown> }>()
+
+/**
+ * Periodically removes expired entries so the cache only holds recently requested data.
+ * unref() lets the process exit without waiting on this timer.
+ */
+setInterval(() => {
+  const now = Date.now()
+
+  for (const [key, entry] of cache) {
+    if (entry.expiresAt <= now) cache.delete(key)
+  }
+}, CACHE_SWEEP_INTERVAL_MS).unref()
+
+/**
+ * Returns the cached promise for key, or calls load and caches its promise for ttlMs.
+ * Concurrent callers share one upstream request, and failed loads are evicted so they can be retried.
+ * @template T
+ * @param {string} key Unique cache key, e.g. 'draw:Lotto649:2021-05-28'
+ * @param {number} ttlMs How long the result stays cached, in milliseconds
+ * @param {() => Promise<T>} load Fetches the value when it is not cached or has expired
+ * @returns {Promise<T>} The cached or newly loaded value
+ */
+const cached = <T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> => {
+  const entry = cache.get(key)
+
+  if (entry && entry.expiresAt > Date.now()) return entry.value as Promise<T>
+
+  const value = load()
+  cache.set(key, { expiresAt: Date.now() + ttlMs, value })
+  value.catch(() => {
+    if (cache.get(key)?.value === value) cache.delete(key)
+  })
+
+  return value
+}
+
+/**
+ * Like Promise.all(items.map(fn)), but with at most limit calls to fn in flight at once
+ * @template T, R
+ * @param {T[]} items Items to process
+ * @param {number} limit Maximum number of calls to fn running at the same time
+ * @param {(item: T) => Promise<R>} fn Async function to call for each item
+ * @returns {Promise<R[]>} The results, in the same order as items
+ */
+const mapWithConcurrency = async <T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> => {
+  const results: R[] = new Array(items.length)
+  let nextIndex = 0
+
+  /**
+   * Repeatedly takes the next unprocessed item and stores its result, until no items remain
+   * @returns {Promise<void>} Resolves when there are no items left to take
+   */
+  const worker = async (): Promise<void> => {
+    while (nextIndex < items.length) {
+      const index = nextIndex++
+      results[index] = await fn(items[index])
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+
+  return results
+}
+
+/**
+ * Fetches the available draw dates for a game, cached for DRAW_DATES_TTL_MS
+ * @param {string} game A valid game name, e.g. 'Lotto649'
+ * @returns {Promise<string[]>} Draw dates formatted as YYYY-MM-DD, newest first
+ */
+const getFormattedDrawDates = (game: string): Promise<string[]> => {
+  return cached(`draw_dates:${game}`, DRAW_DATES_TTL_MS, async () => {
+    const { data } = await axios.get<IDrawDatesResponseData>(`${URL_BASE}/draw_dates/${game}`)
+    return data.draw_dates.map((drawDate: IDrawDate) => {
+      return getDateAsISOString(drawDate.draw_date).slice(0, 10) // returns YYYY-MM-DD
+    })
   })
 }
 
+/**
+ * Fetches and formats one draw, cached because past draw results rarely change.
+ * Draws from the last RECENT_DRAW_WINDOW_MS are cached for less time because they may still be edited.
+ * @param {string} game A valid game name, e.g. 'Lotto649'
+ * @param {string} date Draw date formatted as YYYY-MM-DD
+ * @returns {Promise<IDrawData>} The draw with its dates converted to ISO 8601
+ * @throws {ApiError} 404 if the Atlantic Lottery API returns no draw for that date
+ */
+const getFormattedDraw = (game: string, date: string): Promise<IDrawData> => {
+  const isRecent = Date.now() - Date.parse(date) < RECENT_DRAW_WINDOW_MS
+  const ttlMs = isRecent ? RECENT_DRAW_TTL_MS : PAST_DRAW_TTL_MS
+
+  return cached(`draw:${game}:${date}`, ttlMs, async () => {
+    const { data } = await axios.get<IDrawData[]>(`${URL_BASE}/draw/${game}/${date}`)
+
+    if (!data[0]) throw new ApiError(404, `No ${game} draw found for ${date}.`)
+
+    return getFormattedDrawData(data[0])
+  })
+}
+
+/**
+ * Converts the Atlantic Lottery API dates in a draw (draw_date, last_edit_date and next_draw.draw_date) to ISO 8601
+ * @param {IDrawData} drawData A draw as returned by the Atlantic Lottery API
+ * @returns {IDrawData} A copy of the draw with its dates converted
+ */
 const getFormattedDrawData = (drawData: IDrawData): IDrawData => {
   const { draw_date, last_edit_date, next_draw } = drawData
   const formattedDrawData: IDrawData = {
@@ -87,6 +194,8 @@ const getFormattedDrawData = (drawData: IDrawData): IDrawData => {
 
 /**
  * Maps any thrown error to an HTTP status and a client-safe message
+ * @param {unknown} error Anything thrown or passed to next() by a route
+ * @returns {ApiError} The error itself if it is already an ApiError, otherwise a new one with the matching status
  */
 const toApiError = (error: unknown): ApiError => {
   if (error instanceof ApiError) return error
@@ -113,6 +222,15 @@ const toApiError = (error: unknown): ApiError => {
   return new ApiError(500, 'Internal server error.')
 }
 
+/**
+ * Express error-handling middleware that sends every error as JSON: { "error": message }.
+ * 5xx errors are also logged to the server console.
+ * @param {unknown} error The error thrown or passed to next()
+ * @param {Request} req The Express request
+ * @param {Response} res The Express response
+ * @param {NextFunction} next Passes the error to Express's default handler if the response has already started
+ * @returns {void}
+ */
 const errorHandler = (error: unknown, req: Request, res: Response, next: NextFunction): void => {
   if (res.headersSent) return next(error)
 
@@ -125,7 +243,7 @@ const errorHandler = (error: unknown, req: Request, res: Response, next: NextFun
 
 app.get('/latest', async (req, res, next) => {
   try {
-    const latest = await axios.get<IDrawData[]>(`${urlBase}/latest`).then(({ data }) => {
+    const latest = await axios.get<IDrawData[]>(`${URL_BASE}/latest`).then(({ data }) => {
       return data.map(draw => getFormattedDrawData(draw))
     })
 
@@ -139,13 +257,13 @@ app.get('/latest/:game', async (req, res, next) => {
   try {
     const game = req.params.game
 
-    if (!validGames.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${validGames.join(', ')}.`)
+    if (!VALID_GAMES.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${VALID_GAMES.join(', ')}.`)
 
-    const gameLatest = await axios.get<IDrawData[]>(`${urlBase}/latest/${game}`).then(({ data }) => {
-      return data.map(draw => getFormattedDrawData(draw))[0]
-    })
+    const { data } = await axios.get<IDrawData[]>(`${URL_BASE}/latest/${game}`)
 
-    res.send(gameLatest)
+    if (!data[0]) throw new ApiError(404, `No latest ${game} draw found.`)
+
+    res.send(getFormattedDrawData(data[0]))
   } catch (error) {
     next(error)
   }
@@ -155,7 +273,7 @@ app.get('/draw_dates/:game', async (req, res, next) => {
   try {
     const game = req.params.game
 
-    if (!validGames.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${validGames.join(', ')}.`)
+    if (!VALID_GAMES.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${VALID_GAMES.join(', ')}.`)
 
     const drawDates = await getFormattedDrawDates(game)
 
@@ -170,17 +288,13 @@ app.get('/draw/:game/:date', async (req, res, next) => {
     const game = req.params.game
     const date = req.params.date
 
-    if (!validGames.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${validGames.join(', ')}.`)
+    if (!VALID_GAMES.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${VALID_GAMES.join(', ')}.`)
 
     const drawDates = await getFormattedDrawDates(game)
 
     if (!drawDates.includes(date)) throw new ApiError(400, `Invalid date! Please use one of: ${drawDates.join(', ')}`)
 
-    const drawData = await axios.get<IDrawData[]>(`${urlBase}/draw/${game}/${date}`).then(({ data }) => {
-      return data.map(draw => getFormattedDrawData(draw))[0]
-    })
-
-    res.send(drawData)
+    res.send(await getFormattedDraw(game, date))
   } catch (error) {
     next(error)
   }
@@ -189,27 +303,22 @@ app.get('/draw/:game/:date', async (req, res, next) => {
 app.get('/draws/:game/:count', async (req, res, next) => {
   try {
     const game = req.params.game
-    const count = +req.params.count
+    const count = Number(req.params.count)
 
-    if (!validGames.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${validGames.join(', ')}.`)
+    if (!VALID_GAMES.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${VALID_GAMES.join(', ')}.`)
 
-    if (!Number.isInteger(count)) throw new ApiError(400, 'Invalid draw count! Please use an integer value.')
+    if (!/^\d+$/.test(req.params.count) || count < 1) throw new ApiError(400, 'Invalid draw count! Please use a positive integer value.')
 
+    // The Atlantic Lottery API only provides a limited history of draw dates (roughly the last 100+)
     const drawDates = await getFormattedDrawDates(game)
 
     if (drawDates.length < count) throw new ApiError(400, `Invalid draw count! There are ${drawDates.length} ${game} draws available.`)
 
-    // drawDates returns the last 108 draw dates
-    const drawDataRequests = drawDates.slice(0, count).map((drawDate: string) => {
-      return axios.get<IDrawData[]>(`${urlBase}/draw/${game}/${drawDate}`)
+    const draws = await mapWithConcurrency(drawDates.slice(0, count), MAX_CONCURRENT_UPSTREAM_REQUESTS, (drawDate) => {
+      return getFormattedDraw(game, drawDate)
     })
 
-    const drawData = await Promise.all<AxiosResponse<IDrawData[]>>(drawDataRequests).then(responses => {
-      const draws = responses.map(({ data }) => data[0])
-      return draws.map(draw => getFormattedDrawData(draw))
-    })
-
-    res.send(drawData)
+    res.send(draws)
   } catch (error) {
     next(error)
   }
@@ -221,4 +330,4 @@ app.use((_req, _res, next) => {
 
 app.use(errorHandler)
 
-app.listen(port, () => console.log(`http://localhost:${port}`))
+app.listen(PORT, () => console.log(`http://localhost:${PORT}`))
