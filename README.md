@@ -14,8 +14,6 @@ Node.js 26 or later. If you use [nvm](https://github.com/nvm-sh/nvm), run `nvm u
 ## Usage
 Execute `npm start` in a terminal to start the server, or use `npm run dev` to start the server with auto-reload (tsx watch) enabled when files change. To run the compiled JavaScript instead, execute `npm run build` followed by `npm run start:prod`.
 
-tsx does not type-check, so run `npm run typecheck` to check for TypeScript errors.
-
 The server listens on port 3001 by default; set the `PORT` environment variable to use a different port (e.g. `PORT=8080 npm start`). Preface each of the endpoints below with `localhost:3001` when running the server locally.
 
 There are 5 simplified endpoints available:
@@ -49,6 +47,27 @@ Errors are returned as JSON in the format `{ "error": "message" }` with a matchi
 - `404` for an endpoint not listed above, or results the Atlantic Lottery API could not find
 - `502` if the Atlantic Lottery API could not be reached or returned an error
 - `504` if the Atlantic Lottery API did not respond within 10 seconds
+
+## Development
+- `npm test` runs the tests with Node's built-in test runner. The route tests use a fake Atlantic Lottery API, so they don't need network access.
+- `npm run typecheck` checks for TypeScript errors. tsx does not type-check, so run this before committing.
+
+### Project structure
+| File | Contents |
+|---|---|
+| `src/server.ts` | Entry point: starts the server and the cache sweep |
+| `src/app.ts` | Creates the Express app (CORS header, routes, error handling) |
+| `src/routes.ts` | The endpoints and their request validation |
+| `src/atlantic-lottery-api.ts` | Requests to the Atlantic Lottery API, response formatting and caching |
+| `src/config.ts` | Port, Atlantic Lottery API URL, timeout and cache durations |
+| `src/cache.ts` | In-memory cache with expiry |
+| `src/concurrency.ts` | Runs async work with a limit on how many run at once |
+| `src/dates.ts` | Converts Atlantic Lottery API dates to ISO 8601 |
+| `src/api-error.ts` | Error type that carries an HTTP status code |
+| `src/error-handler.ts` | Turns errors into JSON responses |
+| `src/models/` | Types for the Atlantic Lottery API's responses |
+
+Tests sit next to the code they test, as `*.test.ts` files.
 
 ## License
 MIT License
