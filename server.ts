@@ -241,87 +241,63 @@ const errorHandler = (error: unknown, req: Request, res: Response, next: NextFun
   res.status(statusCode).json({ error: message })
 }
 
-app.get('/latest', async (req, res, next) => {
-  try {
-    const latest = await axios.get<IDrawData[]>(`${URL_BASE}/latest`).then(({ data }) => {
-      return data.map(draw => getFormattedDrawData(draw))
-    })
-
-    res.send(latest)
-  } catch (error) {
-    next(error)
+/**
+ * Validates the :game parameter for every route that has one, before the route handler runs
+ */
+app.param('game', (_req, _res, next, game: string) => {
+  if (!VALID_GAMES.includes(game)) {
+    return next(new ApiError(400, `Invalid game! Please use one of: ${VALID_GAMES.join(', ')}.`))
   }
+
+  next()
 })
 
-app.get('/latest/:game', async (req, res, next) => {
-  try {
-    const game = req.params.game
+app.get('/latest', async (_req, res) => {
+  const { data } = await axios.get<IDrawData[]>(`${URL_BASE}/latest`)
 
-    if (!VALID_GAMES.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${VALID_GAMES.join(', ')}.`)
-
-    const { data } = await axios.get<IDrawData[]>(`${URL_BASE}/latest/${game}`)
-
-    if (!data[0]) throw new ApiError(404, `No latest ${game} draw found.`)
-
-    res.send(getFormattedDrawData(data[0]))
-  } catch (error) {
-    next(error)
-  }
+  res.send(data.map(getFormattedDrawData))
 })
 
-app.get('/draw_dates/:game', async (req, res, next) => {
-  try {
-    const game = req.params.game
+app.get('/latest/:game', async (req, res) => {
+  const { game } = req.params
+  const { data } = await axios.get<IDrawData[]>(`${URL_BASE}/latest/${game}`)
 
-    if (!VALID_GAMES.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${VALID_GAMES.join(', ')}.`)
+  if (!data[0]) throw new ApiError(404, `No latest ${game} draw found.`)
 
-    const drawDates = await getFormattedDrawDates(game)
-
-    res.send(drawDates)
-  } catch (error) {
-    next(error)
-  }
+  res.send(getFormattedDrawData(data[0]))
 })
 
-app.get('/draw/:game/:date', async (req, res, next) => {
-  try {
-    const game = req.params.game
-    const date = req.params.date
-
-    if (!VALID_GAMES.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${VALID_GAMES.join(', ')}.`)
-
-    const drawDates = await getFormattedDrawDates(game)
-
-    if (!drawDates.includes(date)) throw new ApiError(400, `Invalid date! Please use one of: ${drawDates.join(', ')}`)
-
-    res.send(await getFormattedDraw(game, date))
-  } catch (error) {
-    next(error)
-  }
+app.get('/draw_dates/:game', async (req, res) => {
+  res.send(await getFormattedDrawDates(req.params.game))
 })
 
-app.get('/draws/:game/:count', async (req, res, next) => {
-  try {
-    const game = req.params.game
-    const count = Number(req.params.count)
+app.get('/draw/:game/:date', async (req, res) => {
+  const { game, date } = req.params
 
-    if (!VALID_GAMES.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${VALID_GAMES.join(', ')}.`)
+  // Validating against the (cached) list of draw dates lets the error show the client every valid date
+  const drawDates = await getFormattedDrawDates(game)
 
-    if (!/^\d+$/.test(req.params.count) || count < 1) throw new ApiError(400, 'Invalid draw count! Please use a positive integer value.')
+  if (!drawDates.includes(date)) throw new ApiError(400, `Invalid date! Please use one of: ${drawDates.join(', ')}`)
 
-    // The Atlantic Lottery API only provides a limited history of draw dates (roughly the last 100+)
-    const drawDates = await getFormattedDrawDates(game)
+  res.send(await getFormattedDraw(game, date))
+})
 
-    if (drawDates.length < count) throw new ApiError(400, `Invalid draw count! There are ${drawDates.length} ${game} draws available.`)
+app.get('/draws/:game/:count', async (req, res) => {
+  const { game } = req.params
+  const count = Number(req.params.count)
 
-    const draws = await mapWithConcurrency(drawDates.slice(0, count), MAX_CONCURRENT_UPSTREAM_REQUESTS, (drawDate) => {
-      return getFormattedDraw(game, drawDate)
-    })
+  if (!/^\d+$/.test(req.params.count) || count < 1) throw new ApiError(400, 'Invalid draw count! Please use a positive integer value.')
 
-    res.send(draws)
-  } catch (error) {
-    next(error)
-  }
+  // The Atlantic Lottery API only provides a limited history of draw dates (roughly the last 100+)
+  const drawDates = await getFormattedDrawDates(game)
+
+  if (drawDates.length < count) throw new ApiError(400, `Invalid draw count! There are ${drawDates.length} ${game} draws available.`)
+
+  const draws = await mapWithConcurrency(drawDates.slice(0, count), MAX_CONCURRENT_UPSTREAM_REQUESTS, (drawDate) => {
+    return getFormattedDraw(game, drawDate)
+  })
+
+  res.send(draws)
 })
 
 app.use((_req, _res, next) => {
