@@ -34,10 +34,8 @@ class ApiError extends Error {
   constructor(statusCode: number, message: string) {
     super(message)
 
-    Object.setPrototypeOf(this, new.target.prototype)
-    this.name = Error.name
+    this.name = new.target.name
     this.statusCode = statusCode
-    Error.captureStackTrace(this)
   }
 }
 
@@ -51,7 +49,7 @@ class ApiError extends Error {
 const getDateAsISOString = (date: string): string => {
   const match = /^\/Date\((-?\d+)(?:([+-])(\d{2})(\d{2}))?\)\/$/.exec(date)
 
-  if (!match) throw new Error(`Unexpected date format from Atlantic Lottery API: ${date}`)
+  if (!match) throw new ApiError(502, `Unexpected date format from Atlantic Lottery API: ${date}`)
 
   const [, epochMs, sign, offsetHours, offsetMinutes] = match
 
@@ -87,11 +85,42 @@ const getFormattedDrawData = (drawData: IDrawData): IDrawData => {
   return formattedDrawData
 }
 
-const errorHandler = (error: ApiError,  req: Request, res: Response, next: NextFunction): void => {
-  res.header("Content-Type", 'application/json')
-        
-  const status = error.statusCode || 400
-  res.status(status).send(error.message)
+/**
+ * Maps any thrown error to an HTTP status and a client-safe message
+ */
+const toApiError = (error: unknown): ApiError => {
+  if (error instanceof ApiError) return error
+
+  if (axios.isAxiosError(error)) {
+    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
+      return new ApiError(504, 'The Atlantic Lottery API did not respond in time.')
+    }
+
+    if (error.response?.status === 404) {
+      return new ApiError(404, 'Not found at the Atlantic Lottery API.')
+    }
+
+    return new ApiError(502, 'The Atlantic Lottery API could not be reached or returned an error.')
+  }
+
+  // Errors raised by Express itself (e.g. a malformed URL) carry a 4xx status that is safe to show the client
+  const { status, message } = error as { status?: unknown, message?: unknown }
+
+  if (typeof status === 'number' && status >= 400 && status < 500 && typeof message === 'string') {
+    return new ApiError(status, message)
+  }
+
+  return new ApiError(500, 'Internal server error.')
+}
+
+const errorHandler = (error: unknown, req: Request, res: Response, next: NextFunction): void => {
+  if (res.headersSent) return next(error)
+
+  const { statusCode, message } = toApiError(error)
+
+  if (statusCode >= 500) console.error(`${req.method} ${req.originalUrl} failed:`, error)
+
+  res.status(statusCode).json({ error: message })
 }
 
 app.get('/latest', async (req, res, next) => {
@@ -110,7 +139,7 @@ app.get('/latest/:game', async (req, res, next) => {
   try {
     const game = req.params.game
 
-    if (!validGames.includes(game)) throw new Error(`Invalid game! Please use one of: ${validGames.join(', ')}.`)
+    if (!validGames.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${validGames.join(', ')}.`)
 
     const gameLatest = await axios.get<IDrawData[]>(`${urlBase}/latest/${game}`).then(({ data }) => {
       return data.map(draw => getFormattedDrawData(draw))[0]
@@ -126,7 +155,7 @@ app.get('/draw_dates/:game', async (req, res, next) => {
   try {
     const game = req.params.game
 
-    if (!validGames.includes(game)) throw new Error(`Invalid game! Please use one of: ${validGames.join(', ')}.`)
+    if (!validGames.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${validGames.join(', ')}.`)
 
     const drawDates = await getFormattedDrawDates(game)
 
@@ -141,11 +170,11 @@ app.get('/draw/:game/:date', async (req, res, next) => {
     const game = req.params.game
     const date = req.params.date
 
-    if (!validGames.includes(game)) throw new Error(`Invalid game! Please use one of: ${validGames.join(', ')}.`)
+    if (!validGames.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${validGames.join(', ')}.`)
 
     const drawDates = await getFormattedDrawDates(game)
 
-    if (!drawDates.includes(date)) throw new Error(`Invalid date! Please use one of: ${drawDates.join(', ')}`)
+    if (!drawDates.includes(date)) throw new ApiError(400, `Invalid date! Please use one of: ${drawDates.join(', ')}`)
 
     const drawData = await axios.get<IDrawData[]>(`${urlBase}/draw/${game}/${date}`).then(({ data }) => {
       return data.map(draw => getFormattedDrawData(draw))[0]
@@ -162,13 +191,13 @@ app.get('/draws/:game/:count', async (req, res, next) => {
     const game = req.params.game
     const count = +req.params.count
 
-    if (!validGames.includes(game)) throw new Error(`Invalid game! Please use one of: ${validGames.join(', ')}.`)
+    if (!validGames.includes(game)) throw new ApiError(400, `Invalid game! Please use one of: ${validGames.join(', ')}.`)
 
-    if (!Number.isInteger(count)) throw new Error('Invalid draw count! Please use an integer value.')
+    if (!Number.isInteger(count)) throw new ApiError(400, 'Invalid draw count! Please use an integer value.')
 
     const drawDates = await getFormattedDrawDates(game)
 
-    if (drawDates.length < count) throw new Error(`Invalid draw count! There are ${drawDates.length} ${game} draws available.`)
+    if (drawDates.length < count) throw new ApiError(400, `Invalid draw count! There are ${drawDates.length} ${game} draws available.`)
 
     // drawDates returns the last 108 draw dates
     const drawDataRequests = drawDates.slice(0, count).map((drawDate: string) => {
@@ -186,12 +215,10 @@ app.get('/draws/:game/:count', async (req, res, next) => {
   }
 })
 
-app.use(errorHandler)
-
-app.use((req, res) => {
-  const error = new Error('Invalid endpoint!')
-  res.statusCode = 404
-  res.send(error.message)
+app.use((_req, _res, next) => {
+  next(new ApiError(404, 'Invalid endpoint!'))
 })
+
+app.use(errorHandler)
 
 app.listen(port, () => console.log(`http://localhost:${port}`))
