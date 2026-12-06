@@ -42,22 +42,27 @@ class ApiError extends Error {
 }
 
 /**
- * Converts Atlantic Lottery API date format to ISO String
- * @param {string} date Atlantic Lottery API date string with format '/Date(1622255399000-0300)/'
- * @returns {string} An ISO formatted date string 'YYY-MM-DDT00:00:00.000Z'
+ * Converts Atlantic Lottery API date format to an ISO 8601 string in the draw's local time
+ * @param {string} date Atlantic Lottery API date string with format '/Date(1622255399000-0300)/',
+ * where the number is milliseconds since the Unix epoch (UTC) and the optional suffix is the local UTC offset
+ * @returns {string} An ISO 8601 string with the local offset, e.g. '2021-05-28T23:29:59.000-03:00',
+ * or in UTC ('...Z') if the input has no offset
  */
 const getDateAsISOString = (date: string): string => {
-  const msAndOffsetStrings = date.match(/\d+/g)
-  const sign = /-/.test(date) ? -1 : +1
+  const match = /^\/Date\((-?\d+)(?:([+-])(\d{2})(\d{2}))?\)\/$/.exec(date)
 
-  // The next 3 lines use the non-null assertion operator !
-  const msWithoutOffset = +msAndOffsetStrings![0]
-  const offsetHoursInMs = +msAndOffsetStrings![1].slice(0,2)*3.6e6
-  const offsetMinutesInMs = +msAndOffsetStrings![1].slice(-2)*6e4
-  const offsetInMs = sign * (offsetHoursInMs + offsetMinutesInMs)
-  const ms = msWithoutOffset + offsetInMs
+  if (!match) throw new Error(`Unexpected date format from Atlantic Lottery API: ${date}`)
 
-  return new Date(ms).toISOString()
+  const [, epochMs, sign, offsetHours, offsetMinutes] = match
+
+  if (!sign) return new Date(+epochMs).toISOString()
+
+  const offsetMs = (sign === '-' ? -1 : 1) * (+offsetHours * 3.6e6 + +offsetMinutes * 6e4)
+
+  // Shift by the offset so the UTC fields hold the local wall-clock time, then replace 'Z' with the real offset
+  const localWallClock = new Date(+epochMs + offsetMs).toISOString().slice(0, -1)
+
+  return `${localWallClock}${sign}${offsetHours}:${offsetMinutes}`
 }
 
 const getFormattedDrawDates = async (game: string): Promise<string[]> => {
