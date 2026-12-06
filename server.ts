@@ -7,7 +7,20 @@ import { IDrawDate } from './models/draw-date'
 const app = express()
 const port = 3001
 const urlBase = 'https://dsc.alc.ca/api/winning_numbers'
-const validGames = ['HitorMiss', 'DailyGrand', 'Lotto4', 'PokerLotto', 'ShaBam', 'Pik4', 'SalsaBingo', 'LottoMax', 'Lotto649', 'KenoAtlantic', 'Bucko', 'Atlantic49']
+const validGames = [
+  'Atlantic49',
+  'Bucko',
+  'DailyGrand',
+  'HitorMiss',
+  'KenoAtlantic',
+  'Lotto4',
+  'Lotto649',
+  'LottoMax',
+  'Pik4',
+  'PokerLotto',
+  'SalsaBingo',
+  'ShaBam'
+]
 
 class ApiError extends Error {
   statusCode: number
