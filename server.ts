@@ -5,6 +5,12 @@ import { IDrawData } from './models/draw-data'
 import { IDrawDate } from './models/draw-date'
 
 const app = express()
+app.use((req, res, next) => {
+  res.header("Access-Control-Allow-Origin", "*")
+  next()
+})
+app.disable('x-powered-by')
+
 const port = 3001
 const urlBase = 'https://dsc.alc.ca/api/winning_numbers'
 const validGames = [
@@ -176,11 +182,6 @@ app.get('/draws/:game/:count', async (req, res, next) => {
 })
 
 app.use(errorHandler)
-
-app.use((req, res, next) => {
-  res.header("Access-Control-Allow-Origin", "*")
-  next()
-})
 
 app.use((req, res) => {
   const error = new Error('Invalid endpoint!')
