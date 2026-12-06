@@ -9,7 +9,7 @@ Creating a way to access the Atlantic Lottery API from within an application mak
 1. cd into the cloned directory and execute `npm install` in a terminal
 
 ## Usage
-Execute `npm start` in a terminal to start the server. Preface each of the endpoints below with `localhost:3001` when running the server locally. Note that attempting to hit an endpoint not listed below will return an **Invalid endpoint!** error message.
+Execute `npm start` in a terminal to start the server, or use `npm run dev` to start the server with auto-reload (tsx watch) enabled when files change. Preface each of the endpoints below with `localhost:3001` when running the server locally. Note that attempting to hit an endpoint not listed below will return an **Invalid endpoint!** error message.
 
 There are 5 simplified endpoints available:
 

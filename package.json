@@ -8,7 +8,8 @@
   },
   "main": "server.ts",
   "scripts": {
-    "start": "nodemon server.ts",
+    "dev": "tsx watch server.ts",
+    "start": "tsx server.ts",
     "build": "tsc --project ./",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
@@ -16,14 +17,13 @@
   "author": "Trevor Watkinson",
   "license": "MIT",
   "dependencies": {
-    "axios": "1.13.2",
-    "express": "5.2.1"
+    "axios": "1.22.0",
+    "express": "5.3.0"
   },
   "devDependencies": {
     "@types/express": "5.0.6",
-    "@types/node": "24.10.1",
-    "nodemon": "3.1.11",
-    "ts-node": "10.9.2",
-    "typescript": "5.9.3"
+    "@types/node": "26.6.11",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
   }
 }
