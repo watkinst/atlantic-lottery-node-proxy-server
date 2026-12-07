@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { Server } from 'node:http'
 import { AddressInfo } from 'node:net'
 import { after, afterEach, before, beforeEach, describe, it, mock } from 'node:test'
+import { Express } from 'express'
 import { createApp } from './app'
 import { clearCache } from './cache'
 import { URL_BASE } from './config'
@@ -12,6 +13,17 @@ const realFetch = globalThis.fetch
 
 // Draw dates in Atlantic time (UTC-04:00 in December), newest first
 const DRAW_DATES = ['2024-12-07', '2024-12-04', '2024-11-30']
+
+/**
+ * Starts a server for an app on a free port
+ * @param {Express} app The app to serve
+ * @returns {Promise<{ server: Server, url: string }>} The server and its base URL
+ */
+const listen = async (app: Express): Promise<{ server: Server, url: string }> => {
+  const server = app.listen(0)
+  await new Promise(resolve => server.once('listening', resolve))
+  return { server, url: `http://localhost:${(server.address() as AddressInfo).port}` }
+}
 
 /**
  * Formats a local draw date the way the Atlantic Lottery API does, at 23:29:59 Atlantic time
@@ -69,19 +81,22 @@ describe('app', () => {
   let upstreamFails: boolean
 
   /**
-   * Sends a GET request to the test server
+   * Sends a GET request to a test server
    * @param {string} path Request path, e.g. '/latest'
+   * @param {{ url?: string, headers?: Record<string, string> }} [options] The server's base URL (defaults to the shared test server) and request headers
    * @returns {Promise<{ status: number, headers: Headers, body: any }>} The response status, headers and parsed JSON body
    */
-  const get = async (path: string): Promise<{ status: number, headers: Headers, body: any }> => {
-    const response = await realFetch(`${baseUrl}${path}`)
+  const get = async (
+    path: string,
+    { url = baseUrl, headers }: { url?: string, headers?: Record<string, string> } = {}
+  ): Promise<{ status: number, headers: Headers, body: any }> => {
+    const response = await realFetch(`${url}${path}`, { headers })
     return { status: response.status, headers: response.headers, body: await response.json() }
   }
 
   before(async () => {
-    server = createApp().listen(0)
-    await new Promise(resolve => server.once('listening', resolve))
-    baseUrl = `http://localhost:${(server.address() as AddressInfo).port}`
+    // A high limit, so the rate limiter never interferes with the other tests
+    ({ server, url: baseUrl } = await listen(createApp({ rateLimitMaxRequests: 10_000 })))
   })
 
   after(() => {
@@ -128,6 +143,16 @@ describe('app', () => {
     it('does not send X-Powered-By', async () => {
       const { headers } = await get('/latest')
       assert.equal(headers.get('x-powered-by'), null)
+    })
+  })
+
+  describe('GET /health', () => {
+    it('reports the server is running without calling the Atlantic Lottery API', async () => {
+      const { status, body } = await get('/health')
+
+      assert.equal(status, 200)
+      assert.deepEqual(body, { status: 'ok' })
+      assert.deepEqual(upstreamCalls, [])
     })
   })
 
@@ -237,6 +262,59 @@ describe('app', () => {
       assert.equal(status, 502)
       assert.deepEqual(body, { error: 'The Atlantic Lottery API could not be reached or returned an error.' })
       assert.equal((console.error as unknown as ReturnType<typeof mock.fn>).mock.callCount(), 1)
+    })
+  })
+
+  describe('rate limiting', () => {
+    let limitedServer: Server | undefined
+
+    afterEach(() => {
+      limitedServer?.close()
+      limitedServer = undefined
+    })
+
+    /**
+     * Starts a separate server whose rate limit is low enough to reach in a test
+     * @param {number} trustProxy Number of proxies in front of the server
+     * @returns {Promise<string>} The server's base URL
+     */
+    const listenWithLowLimit = async (trustProxy: number): Promise<string> => {
+      const { server, url } = await listen(createApp({ rateLimitMaxRequests: 2, trustProxy }))
+      limitedServer = server
+      return url
+    }
+
+    it('returns a JSON 429 with a Retry-After header once a client exceeds the limit', async () => {
+      const url = await listenWithLowLimit(0)
+
+      assert.equal((await get('/latest', { url })).status, 200)
+      assert.equal((await get('/latest', { url })).status, 200)
+      const { status, headers, body } = await get('/latest', { url })
+
+      assert.equal(status, 429)
+      assert.deepEqual(body, { error: 'Too many requests! Please try again later.' })
+      assert.ok(headers.get('retry-after'))
+      assert.equal(headers.get('access-control-allow-origin'), '*')
+    })
+
+    it('does not limit health checks', async () => {
+      const url = await listenWithLowLimit(0)
+
+      for (let i = 0; i < 3; i++) await get('/latest', { url })
+
+      assert.equal((await get('/health', { url })).status, 200)
+    })
+
+    it('limits each client separately when behind a trusted proxy', async () => {
+      const url = await listenWithLowLimit(1)
+      const firstClient = { url, headers: { 'X-Forwarded-For': '203.0.113.1' } }
+      const secondClient = { url, headers: { 'X-Forwarded-For': '203.0.113.2' } }
+
+      await get('/latest', firstClient)
+      await get('/latest', firstClient)
+
+      assert.equal((await get('/latest', firstClient)).status, 429)
+      assert.equal((await get('/latest', secondClient)).status, 200)
     })
   })
 })

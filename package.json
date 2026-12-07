@@ -14,11 +14,23 @@
     "start:prod": "node build/server.js",
     "test": "tsx --test \"src/**/*.test.ts\""
   },
-  "keywords": ["atlantic-lottery", "lottery", "lotto-649", "lotto-max", "daily-grand", "winning-numbers", "cors", "proxy", "express", "typescript"],
+  "keywords": [
+    "atlantic-lottery",
+    "lottery",
+    "lotto-649",
+    "lotto-max",
+    "daily-grand",
+    "winning-numbers",
+    "cors",
+    "proxy",
+    "express",
+    "typescript"
+  ],
   "author": "Trevor Watkinson",
   "license": "MIT",
   "dependencies": {
-    "express": "5.3.0"
+    "express": "5.3.0",
+    "express-rate-limit": "8.7.5"
   },
   "devDependencies": {
     "@types/express": "5.0.6",
@@ -27,7 +39,7 @@
     "typescript": "7.0.2"
   },
   "engines": {
-    "node": ">=26"
+    "node": "26.x"
   },
   "allowScripts": {
     "esbuild@0.28.2": true,

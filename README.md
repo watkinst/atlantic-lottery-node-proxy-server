@@ -14,10 +14,10 @@ Atlantic Lottery's winning-numbers API is public, but it's awkward to use from a
 - **Readable dates.** Dates like `/Date(1796527799000-0400)/` become `2026-12-05T23:29:59.000-04:00`.
 - **Fewer requests.** Need the last 10 Lotto 6/49 draws? `/draws/Lotto649/10` gets them in a single request.
 - **Clear errors.** Invalid input gets a JSON error that lists the valid values.
-- **Caching.** Responses are cached, so repeat requests are fast and the Atlantic Lottery API isn't flooded.
+- **Caching and rate limiting.** Responses are cached and each client's request rate is limited, so repeat requests are fast and the Atlantic Lottery API isn't flooded.
 
 ## Requirements
-Node.js 26 or later. If you use [nvm](https://github.com/nvm-sh/nvm), run `nvm use` in the project directory to switch to the version in `.nvmrc`.
+Node.js 26. If you use [nvm](https://github.com/nvm-sh/nvm), run `nvm use` in the project directory to switch to the version in `.nvmrc`.
 
 ## Installation
 1. Clone the repository to your local machine
@@ -26,7 +26,14 @@ Node.js 26 or later. If you use [nvm](https://github.com/nvm-sh/nvm), run `nvm u
 ## Usage
 Execute `npm start` in a terminal to start the server, or use `npm run dev` to start the server with auto-reload (tsx watch) enabled when files change. To run the compiled JavaScript instead, execute `npm run build` followed by `npm run start:prod`.
 
-The server listens on port 3001 by default; set the `PORT` environment variable to use a different port (e.g. `PORT=8080 npm start`). Preface each of the endpoints below with `localhost:3001` when running the server locally.
+The server listens on port 3001 by default. Preface each of the endpoints below with `localhost:3001` when running the server locally.
+
+The server reads these environment variables:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `3001` | The port to listen on (e.g. `PORT=8080 npm start`) |
+| `TRUST_PROXY` | `0` | The number of proxies in front of the server, such as a hosting platform's load balancer. See [Deployment](#deployment). |
 
 There are 5 simplified endpoints available:
 
@@ -50,6 +57,10 @@ There are 5 simplified endpoints available:
       - Returns results for the most recent draws of a specific game, newest first
       - Count must be a positive integer and represents the number of draws to return results for
       - Using an invalid count value, or one larger than the number of draws available, will return an error message
+
+`/health` returns `{ "status": "ok" }` when the server is running. It doesn't call the Atlantic Lottery API and isn't rate limited, so hosting platforms and uptime monitors can use it as a health check.
+
+Each client IP may make up to 60 requests a minute. Responses include `RateLimit` and `RateLimit-Policy` headers showing the limit and how many requests remain.
 
 Dates in draw results are ISO 8601 strings in the draw's local time, including its UTC offset (e.g. `2021-05-28T23:29:59.000-03:00`).
 
@@ -105,8 +116,17 @@ Dates in draw results are ISO 8601 strings in the draw's local time, including i
 Errors are returned as JSON in the format `{ "error": "message" }` with a matching HTTP status code:
 - `400` for invalid request values (game, date or count)
 - `404` for an endpoint not listed above, or results the Atlantic Lottery API could not find
+- `429` if a client exceeds the rate limit. The `Retry-After` header gives the number of seconds to wait.
 - `502` if the Atlantic Lottery API could not be reached or returned an error
 - `504` if the Atlantic Lottery API did not respond within 10 seconds
+
+## Deployment
+The server runs on any host that supports Node.js apps, such as Render, Fly.io, Railway or DigitalOcean App Platform:
+
+- **Build command:** `npm ci && npm run build`. Some hosts install dependencies automatically, in which case `npm run build` is enough.
+- **Start command:** `npm run start:prod`. Don't use `npm start` in production: it uses tsx, a development dependency.
+- **Health check path:** `/health`
+- **Environment variables:** set `TRUST_PROXY=1` on hosts that put a load balancer in front of the app, which includes all of the above. Without it, every request appears to come from the load balancer, so all clients share one rate limit. Most hosts set `PORT` automatically.
 
 ## Development
 - `npm test` runs the tests with Node's built-in test runner. The route tests use a fake Atlantic Lottery API, so they don't need network access.
@@ -116,10 +136,10 @@ Errors are returned as JSON in the format `{ "error": "message" }` with a matchi
 | File | Contents |
 |---|---|
 | `src/server.ts` | Entry point: starts the server and the cache sweep |
-| `src/app.ts` | Creates the Express app (CORS header, routes, error handling) |
+| `src/app.ts` | Creates the Express app (CORS header, health check, rate limiting, routes, error handling) |
 | `src/routes.ts` | The endpoints and their request validation |
 | `src/atlantic-lottery-api.ts` | Requests to the Atlantic Lottery API, response formatting and caching |
-| `src/config.ts` | Port, Atlantic Lottery API URL, timeout and cache durations |
+| `src/config.ts` | Port, proxy and rate limit settings, Atlantic Lottery API URL, timeout and cache durations |
 | `src/cache.ts` | In-memory cache with expiry |
 | `src/concurrency.ts` | Runs async work with a limit on how many run at once |
 | `src/dates.ts` | Converts Atlantic Lottery API dates to ISO 8601 |

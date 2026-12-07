@@ -3,6 +3,13 @@ const DAY_MS = 24 * 60 * MINUTE_MS
 
 export const PORT = Number(process.env.PORT) || 3001
 
+// Number of proxies (e.g. a hosting platform's load balancer) in front of the server. Express needs this
+// to read each client's real IP from X-Forwarded-For, which rate limiting depends on. 0 when run directly.
+export const TRUST_PROXY = Number(process.env.TRUST_PROXY) || 0
+
+export const RATE_LIMIT_WINDOW_MS = MINUTE_MS
+export const RATE_LIMIT_MAX_REQUESTS = 60 // Per client IP, per window
+
 export const URL_BASE = 'https://dsc.alc.ca/api/winning_numbers'
 export const UPSTREAM_TIMEOUT_MS = 10 * 1000
 export const MAX_CONCURRENT_UPSTREAM_REQUESTS = 5
