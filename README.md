@@ -1,5 +1,11 @@
 # atlantic-lottery-node-proxy-server
-A node proxy server for the Canadian Atlantic Lottery API
+[![CI](https://github.com/watkinst/atlantic-lottery-node-proxy-server/actions/workflows/ci.yml/badge.svg)](https://github.com/watkinst/atlantic-lottery-node-proxy-server/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node.js 26+](https://img.shields.io/badge/node-%3E%3D26-brightgreen.svg)](.nvmrc)
+
+CORS-friendly REST proxy for Atlantic Lottery winning numbers (Lotto 6/49, Lotto Max, Daily Grand and more), with simpler endpoints, ISO 8601 dates and caching.
+
+> This is an unofficial project. It is not affiliated with or endorsed by Atlantic Lottery.
 
 ## Motivation
 Creating a way to access the Atlantic Lottery API from within an application making requests through a browser. This node proxy server sets the **Access-Control-Allow-Origin** header to "*" in order to prevent CORS errors when accessing the API. It also provides a simplified API for hitting the more verbose Atlantic Lottery API endpoints.
@@ -40,6 +46,54 @@ There are 5 simplified endpoints available:
       - Using an invalid count value, or one larger than the number of draws available, will return an error message
 
 Dates in draw results are ISO 8601 strings in the draw's local time, including its UTC offset (e.g. `2021-05-28T23:29:59.000-03:00`).
+
+### Examples
+`GET /draw_dates/Lotto649`
+```json
+["2026-12-05", "2026-12-02", "2026-11-28", "2026-11-25", "2026-11-21"]
+```
+
+`GET /latest/Lotto649` (shortened)
+```jsonc
+{
+  "draw": {
+    "providerdrawId": "42010004474",
+    "winning_numbers": ["20", "25", "27", "33", "36", "41"],
+    "bonus_number": "04",
+    "prize_payouts": [
+      {
+        "type": "Lotto649_5of6Bonus",
+        "number_of_prizes": 3,
+        "prize_value": 70687.4,
+        "atlantic_breakdowns": [
+          { "city": "BERESFORD", "province": "NB", "online": false, "number_of_prizes": 1 }
+        ],
+        "region_breakdowns": [
+          { "region": "Ontario", "number_of_prizes": 2 },
+          { "region": "Atlantic", "number_of_prizes": 1 }
+        ]
+        // ...
+      }
+      // ...the other prize levels
+    ],
+    "tag": "566792",
+    "tag_prize_payouts": [ /* ... */ ]
+  },
+  "draw_date": "2026-12-05T23:29:59.000-04:00",
+  "game": "Lotto649",
+  "next_draw": {
+    "draw_date": "2026-12-09T23:29:59.000-04:00",
+    "jackpot": 18000000
+    // ...
+  }
+  // ...
+}
+```
+
+`GET /latest/Nope`
+```json
+{ "error": "Invalid game! Please use one of: Atlantic49, Bucko, DailyGrand, HitorMiss, KenoAtlantic, Lotto4, Lotto649, LottoMax, LottoMax30, Pik4, PokerLotto, SalsaBingo, ShaBam, TWIST30." }
+```
 
 ### Errors
 Errors are returned as JSON in the format `{ "error": "message" }` with a matching HTTP status code:

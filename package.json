@@ -1,7 +1,7 @@
 {
   "name": "atlantic-lottery-node-proxy-server",
   "version": "2.0.0",
-  "description": "A node proxy server for the Canadian Atlantic Lottery API",
+  "description": "CORS-friendly REST proxy for Atlantic Lottery winning numbers (Lotto 6/49, Lotto Max, Daily Grand and more)",
   "repository": {
     "type": "git",
     "url": "https://github.com/watkinst/atlantic-lottery-node-proxy-server.git"
@@ -14,7 +14,7 @@
     "start:prod": "node build/server.js",
     "test": "tsx --test \"src/**/*.test.ts\""
   },
-  "keywords": [],
+  "keywords": ["atlantic-lottery", "lottery", "lotto-649", "lotto-max", "daily-grand", "winning-numbers", "cors", "proxy", "express", "typescript"],
   "author": "Trevor Watkinson",
   "license": "MIT",
   "dependencies": {
