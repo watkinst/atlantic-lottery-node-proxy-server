@@ -1,4 +1,4 @@
-# atlantic-lottery-node-proxy-server
+# Atlantic Lottery API Proxy
 [![CI](https://github.com/watkinst/atlantic-lottery-node-proxy-server/actions/workflows/ci.yml/badge.svg)](https://github.com/watkinst/atlantic-lottery-node-proxy-server/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js 26+](https://img.shields.io/badge/node-%3E%3D26-brightgreen.svg)](.nvmrc)
