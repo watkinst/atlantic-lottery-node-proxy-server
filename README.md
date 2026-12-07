@@ -7,8 +7,14 @@ CORS-friendly REST proxy for Atlantic Lottery winning numbers (Lotto 6/49, Lotto
 
 > This is an unofficial project. It is not affiliated with or endorsed by Atlantic Lottery.
 
-## Motivation
-Creating a way to access the Atlantic Lottery API from within an application making requests through a browser. This node proxy server sets the **Access-Control-Allow-Origin** header to "*" in order to prevent CORS errors when accessing the API. It also provides a simplified API for hitting the more verbose Atlantic Lottery API endpoints.
+## Why?
+Atlantic Lottery's winning-numbers API is public, but it's awkward to use from a web app. This proxy smooths over the rough edges:
+
+- **Works from the browser.** The Atlantic Lottery API doesn't send CORS headers, so a `fetch` from a web page fails. This proxy adds `Access-Control-Allow-Origin: *` to every response.
+- **Readable dates.** Dates like `/Date(1796527799000-0400)/` become `2026-12-05T23:29:59.000-04:00`.
+- **Fewer requests.** Need the last 10 Lotto 6/49 draws? `/draws/Lotto649/10` gets them in a single request.
+- **Clear errors.** Invalid input gets a JSON error that lists the valid values.
+- **Caching.** Responses are cached, so repeat requests are fast and the Atlantic Lottery API isn't flooded.
 
 ## Requirements
 Node.js 26 or later. If you use [nvm](https://github.com/nvm-sh/nvm), run `nvm use` in the project directory to switch to the version in `.nvmrc`.
