@@ -60,6 +60,8 @@ There are 5 simplified endpoints available:
 
 `/health` returns `{ "status": "ok" }` when the server is running. It doesn't call the Atlantic Lottery API and isn't rate limited, so hosting platforms and uptime monitors can use it as a health check.
 
+Responses over 1 KB are compressed with Brotli or gzip for clients that accept it, which includes all browsers. The JSON is the same once decompressed, and clients that don't accept compression get it uncompressed.
+
 Each client IP may make up to 60 requests a minute. Responses include `RateLimit` and `RateLimit-Policy` headers showing the limit and how many requests remain.
 
 Dates in draw results are ISO 8601 strings in the draw's local time, including its UTC offset (e.g. `2021-05-28T23:29:59.000-03:00`).

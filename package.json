@@ -29,10 +29,12 @@
   "author": "Trevor Watkinson",
   "license": "MIT",
   "dependencies": {
+    "compression": "1.8.2",
     "express": "5.3.0",
     "express-rate-limit": "8.7.5"
   },
   "devDependencies": {
+    "@types/compression": "1.8.1",
     "@types/express": "5.0.6",
     "@types/node": "26.6.11",
     "tsx": "4.23.15",

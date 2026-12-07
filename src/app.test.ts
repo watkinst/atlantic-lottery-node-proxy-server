@@ -156,6 +156,32 @@ describe('app', () => {
     })
   })
 
+  describe('compression', () => {
+    /**
+     * Requests the largest test response, asking for the given encodings
+     * @param {string} acceptEncoding The Accept-Encoding header to send
+     * @returns {Promise<{ status: number, headers: Headers, body: any }>} The response, decompressed by fetch
+     */
+    const getDraws = (acceptEncoding: string) => get('/draws/Lotto649/3', { headers: { 'Accept-Encoding': acceptEncoding } })
+
+    it('compresses responses for clients that accept it', async () => {
+      const { headers } = await getDraws('gzip')
+      assert.equal(headers.get('content-encoding'), 'gzip')
+    })
+
+    it('does not compress responses for clients that do not accept it', async () => {
+      const { headers } = await getDraws('identity')
+      assert.equal(headers.get('content-encoding'), null)
+    })
+
+    it('returns the same JSON whether or not it was compressed', async () => {
+      const compressed = await getDraws('gzip')
+      const uncompressed = await getDraws('identity')
+
+      assert.deepEqual(compressed.body, uncompressed.body)
+    })
+  })
+
   describe('GET /latest', () => {
     it('returns the latest draws with dates converted to ISO 8601', async () => {
       const { status, body } = await get('/latest')

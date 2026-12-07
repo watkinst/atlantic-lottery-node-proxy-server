@@ -1,3 +1,4 @@
+import compression from 'compression'
 import express, { Express } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import { ApiError } from './api-error'
@@ -25,6 +26,9 @@ export const createApp = ({
 
   app.disable('x-powered-by')
   app.set('trust proxy', trustProxy)
+
+  // Compresses responses for clients that accept it (all browsers do). The JSON is unchanged once decompressed.
+  app.use(compression())
 
   app.use((_req, res, next) => {
     res.header('Access-Control-Allow-Origin', '*')
