@@ -5,7 +5,7 @@ import { after, afterEach, before, beforeEach, describe, it, mock } from 'node:t
 import { Express } from 'express'
 import { createApp } from './app'
 import { clearCache } from './cache'
-import { URL_BASE } from './config'
+import { LATEST_TTL_MS, URL_BASE } from './config'
 import { DrawData } from './models/draw-data'
 
 // Kept before fetch is stubbed, so tests can still make real requests to the local test server
@@ -152,6 +152,24 @@ describe('app', () => {
       assert.equal(headers.get('access-control-allow-origin'), '*')
     })
 
+    it('lets browsers and CDNs cache responses for as long as the server caches their data', async () => {
+      const cacheControl = async (path: string): Promise<string | null> => (await get(path)).headers.get('cache-control')
+
+      assert.equal(await cacheControl('/games'), 'public, max-age=3600')
+      assert.equal(await cacheControl('/latest'), 'public, max-age=120')
+      assert.equal(await cacheControl('/latest/Lotto649'), 'public, max-age=120')
+      assert.equal(await cacheControl('/draw_dates/Lotto649'), 'public, max-age=600')
+      assert.equal(await cacheControl('/draws/Lotto649/3'), 'public, max-age=600')
+      assert.equal(await cacheControl(`/draw/Lotto649/${DRAW_DATES[0]}`), 'public, max-age=600')
+      assert.equal(await cacheControl(`/discontinued/draw/ShaBam/${DISCONTINUED_DRAW_DATE}`), 'public, max-age=86400')
+    })
+
+    it('stops browsers and CDNs caching errors and health checks', async () => {
+      assert.equal((await get('/latest/Nope')).headers.get('cache-control'), 'no-store')
+      assert.equal((await get('/nope')).headers.get('cache-control'), 'no-store')
+      assert.equal((await get('/health')).headers.get('cache-control'), 'no-store')
+    })
+
     it('does not send X-Powered-By', async () => {
       const { headers } = await get('/latest')
       assert.equal(headers.get('x-powered-by'), null)
@@ -237,6 +255,38 @@ describe('app', () => {
 
       assert.equal(status, 400)
       assert.equal(body.error, 'Invalid game! ShaBam is discontinued: use /discontinued/latest/ShaBam.')
+    })
+  })
+
+  describe('caching the latest draws', () => {
+    it('serves repeated requests from the cache until LATEST_TTL_MS has passed', async () => {
+      await get('/latest/Lotto649')
+      await get('/latest/Lotto649')
+      assert.equal(upstreamCalls.filter(path => path === '/latest/Lotto649').length, 1)
+
+      mock.timers.tick(LATEST_TTL_MS)
+      await get('/latest/Lotto649')
+      assert.equal(upstreamCalls.filter(path => path === '/latest/Lotto649').length, 2)
+    })
+
+    it('shares one request for every game between /latest and /games', async () => {
+      await get('/latest')
+      await get('/games')
+      await get('/discontinued/latest')
+
+      assert.equal(upstreamCalls.filter(path => path === '/latest').length, 1)
+    })
+
+    it('keeps serving the last results while the Atlantic Lottery API is failing', async () => {
+      mock.method(console, 'warn', () => {})
+      const { body: before } = await get('/latest/Lotto649')
+
+      mock.timers.tick(LATEST_TTL_MS)
+      upstreamFails = true
+      const { status, body } = await get('/latest/Lotto649')
+
+      assert.equal(status, 200)
+      assert.deepEqual(body, before)
     })
   })
 

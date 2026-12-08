@@ -1,4 +1,4 @@
-import { Router } from 'express'
+import { Response, Router } from 'express'
 import { ApiError } from './api-error'
 import {
   GameStatus,
@@ -6,12 +6,29 @@ import {
   getFormattedDrawDates,
   getFormattedLatestDraw,
   getFormattedLatestDraws,
+  getDrawTtlMs,
   getGames
 } from './atlantic-lottery-api'
 import { mapWithConcurrency } from './concurrency'
-import { MAX_CONCURRENT_UPSTREAM_REQUESTS } from './config'
+import {
+  DRAW_DATES_TTL_MS,
+  GAMES_TTL_MS,
+  LATEST_TTL_MS,
+  MAX_CONCURRENT_UPSTREAM_REQUESTS,
+  RECENT_DRAW_TTL_MS
+} from './config'
 
 const DISCONTINUED_PATH = '/discontinued'
+
+/**
+ * Lets browsers and CDNs reuse a response for as long as the server caches the data in it
+ * @param {Response} res The Express response
+ * @param {number} ttlMs How long the data is cached, in milliseconds
+ * @returns {Response} The response, for chaining
+ */
+const cacheFor = (res: Response, ttlMs: number): Response => {
+  return res.set('Cache-Control', `public, max-age=${Math.floor(ttlMs / 1000)}`)
+}
 
 /**
  * Creates the draw endpoints for either current or discontinued games. Both sets of endpoints work the same way;
@@ -47,15 +64,15 @@ const createGameRouter = (status: GameStatus): Router => {
   })
 
   gameRouter.get('/latest', async (_req, res) => {
-    res.send(await getFormattedLatestDraws(status))
+    cacheFor(res, LATEST_TTL_MS).send(await getFormattedLatestDraws(status))
   })
 
   gameRouter.get('/latest/:game', async (req, res) => {
-    res.send(await getFormattedLatestDraw(req.params.game))
+    cacheFor(res, LATEST_TTL_MS).send(await getFormattedLatestDraw(req.params.game))
   })
 
   gameRouter.get('/draw_dates/:game', async (req, res) => {
-    res.send(await getFormattedDrawDates(req.params.game))
+    cacheFor(res, DRAW_DATES_TTL_MS).send(await getFormattedDrawDates(req.params.game))
   })
 
   gameRouter.get('/draw/:game/:date', async (req, res) => {
@@ -69,7 +86,7 @@ const createGameRouter = (status: GameStatus): Router => {
 
     if (drawDates.length && !drawDates.includes(date)) throw new ApiError(400, `Invalid date! Please use one of: ${drawDates.join(', ')}`)
 
-    res.send(await getFormattedDraw(game, date))
+    cacheFor(res, getDrawTtlMs(date)).send(await getFormattedDraw(game, date))
   })
 
   gameRouter.get('/draws/:game/:count', async (req, res) => {
@@ -89,7 +106,8 @@ const createGameRouter = (status: GameStatus): Router => {
       return getFormattedDraw(game, drawDate)
     })
 
-    res.send(draws)
+    // The newest draws may still be edited, so the response is cached for as long as the shortest-lived draw
+    cacheFor(res, RECENT_DRAW_TTL_MS).send(draws)
   })
 
   return gameRouter
@@ -98,7 +116,7 @@ const createGameRouter = (status: GameStatus): Router => {
 export const router = Router()
 
 router.get('/games', async (_req, res) => {
-  res.send(await getGames())
+  cacheFor(res, GAMES_TTL_MS).send(await getGames())
 })
 
 router.use(DISCONTINUED_PATH, createGameRouter('discontinued'))

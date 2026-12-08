@@ -14,7 +14,8 @@ Atlantic Lottery's winning-numbers API is public, but it's awkward to use from a
 - **Readable dates.** Dates like `/Date(1796527799000-0400)/` become `2026-12-05T23:29:59.000-04:00`.
 - **Fewer requests.** Need the last 10 Lotto 6/49 draws? `/draws/Lotto649/10` gets them in a single request.
 - **Clear errors.** Invalid input gets a JSON error that lists the valid values.
-- **Caching and rate limiting.** Responses are cached and each client's request rate is limited, so repeat requests are fast and the Atlantic Lottery API isn't flooded.
+- **Caching and rate limiting.** Responses are cached, by the server and by browsers, and each client's request rate is limited, so repeat requests are fast and the Atlantic Lottery API isn't flooded.
+- **Keeps working when the Atlantic Lottery API doesn't.** If it fails, the server keeps serving the last results it fetched.
 
 ## Requirements
 Node.js 26. If you use [nvm](https://github.com/nvm-sh/nvm), run `nvm use` in the project directory to switch to the version in `.nvmrc`.
@@ -89,6 +90,17 @@ For some discontinued games, such as ShaBam and Pik4, the Atlantic Lottery API n
 ### Responses
 - **Dates** in draw results are ISO 8601 strings in the draw's local time, including its UTC offset (e.g. `2021-05-28T23:29:59.000-03:00`).
 - **Compression:** responses over 1 KB are compressed with Brotli or gzip for clients that accept it, which includes all browsers. The JSON is the same once decompressed, and clients that don't accept compression get it uncompressed.
+- **Caching:** the server caches what it fetches from the Atlantic Lottery API, and each response's `Cache-Control` header lets browsers and CDNs reuse it for the same length of time:
+
+  | Data | Cached for |
+  |---|---|
+  | Latest draws (`/latest`, `/latest/:game`) | 2 minutes, so new results appear soon after a draw |
+  | Draw dates, draws from the last 7 days, and `/draws` | 10 minutes, since recent results may still be edited |
+  | Older draws | 1 day |
+  | `/games` | 1 hour |
+
+  Errors and `/health` are sent with `Cache-Control: no-store`, so they're never reused.
+- **When the Atlantic Lottery API fails:** if cached data has expired and the Atlantic Lottery API can't be reached or returns an error, the server sends the expired data instead of an error, for up to a day after it expired, and logs a warning. Each request tries the Atlantic Lottery API again, so fresh results return as soon as it recovers.
 - **Rate limiting:** each client IP may make up to 60 requests a minute. Responses include `RateLimit` and `RateLimit-Policy` headers showing the limit and how many requests remain.
 
 ### Examples
@@ -153,7 +165,16 @@ The server runs on any host that supports Node.js apps, such as Render, Fly.io, 
 - **Build command:** `npm ci && npm run build`. Some hosts install dependencies automatically, in which case `npm run build` is enough.
 - **Start command:** `npm run start:prod`. Don't use `npm start` in production: it uses tsx, a development dependency.
 - **Health check path:** `/health`
-- **Environment variables:** set `TRUST_PROXY=1` on hosts that put a load balancer in front of the app, which includes all of the above. Without it, every request appears to come from the load balancer, so all clients share one rate limit. Most hosts set `PORT` automatically.
+- **Environment variables:** most hosts set `PORT` automatically. Set `TRUST_PROXY` yourself, as below.
+
+> [!IMPORTANT]
+> Set `TRUST_PROXY` to the number of proxies in front of the server: `1` on hosts that put a load balancer in front of the app, which includes all of the above, or `2` if Cloudflare's proxy is also in front of it.
+>
+> If it's too low, every request appears to come from the load balancer, so all clients share one rate limit of 60 requests a minute and everyone starts getting `429` errors once the site is busy. If it's too high, clients can avoid the rate limit by sending a made-up `X-Forwarded-For` header.
+
+When the host stops the server, for example to deploy a new version, it sends `SIGTERM`. The server then stops accepting connections, lets the requests in progress finish (for up to 10 seconds), and exits.
+
+The cache is kept in memory, so it starts empty whenever the server restarts. The first request for a game's recent draws then makes one request to the Atlantic Lottery API per draw, which can take several seconds. Hosts that stop the server when it's idle, such as free plans on Render, restart it often, so a plan that keeps it running gives faster responses.
 
 ## Development
 - `npm test` runs the tests with Node's built-in test runner. The route tests use a fake Atlantic Lottery API, so they don't need network access.
@@ -162,12 +183,12 @@ The server runs on any host that supports Node.js apps, such as Render, Fly.io, 
 ### Project structure
 | File | Contents |
 |---|---|
-| `src/server.ts` | Entry point: starts the server and the cache sweep |
+| `src/server.ts` | Entry point: starts the server and the cache sweep, and shuts down cleanly |
 | `src/app.ts` | Creates the Express app (CORS header, health check, rate limiting, routes, error handling) |
 | `src/routes.ts` | The endpoints and their request validation |
 | `src/atlantic-lottery-api.ts` | Requests to the Atlantic Lottery API, response formatting and caching |
-| `src/config.ts` | Port, proxy and rate limit settings, Atlantic Lottery API URL, timeout and cache durations |
-| `src/cache.ts` | In-memory cache with expiry |
+| `src/config.ts` | Port, proxy and rate limit settings, Atlantic Lottery API URL, timeouts and cache durations |
+| `src/cache.ts` | In-memory cache with expiry, which serves expired data if the Atlantic Lottery API fails |
 | `src/concurrency.ts` | Runs async work with a limit on how many run at once |
 | `src/dates.ts` | Converts Atlantic Lottery API dates to ISO 8601 |
 | `src/api-error.ts` | Error type that carries an HTTP status code |

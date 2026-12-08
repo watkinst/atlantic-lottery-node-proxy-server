@@ -4,6 +4,7 @@ import {
   DISCONTINUED_AFTER_MS,
   DRAW_DATES_TTL_MS,
   GAMES_TTL_MS,
+  LATEST_TTL_MS,
   PAST_DRAW_TTL_MS,
   RECENT_DRAW_TTL_MS,
   RECENT_DRAW_WINDOW_MS,
@@ -87,13 +88,21 @@ export const getGameStatus = (latestDrawDate: string, now: number = Date.now()):
 }
 
 /**
+ * Fetches the latest draw of every game, current and discontinued, cached for LATEST_TTL_MS
+ * @returns {Promise<DrawData[]>} The latest draws with their dates converted to ISO 8601
+ */
+const getAllLatestDraws = (): Promise<DrawData[]> => {
+  return cached('latest', LATEST_TTL_MS, async () => (await fetchJson<DrawData[]>('/latest')).map(getFormattedDrawData))
+}
+
+/**
  * Gets every game the Atlantic Lottery API has results for, with its status, cached for GAMES_TTL_MS.
  * Games come from the API, so new ones are supported automatically.
  * @returns {Promise<GameSummary[]>} Games in alphabetical order
  */
 export const getGames = (): Promise<GameSummary[]> => {
   return cached('games', GAMES_TTL_MS, async () => {
-    const latest = (await fetchJson<DrawData[]>('/latest')).map(getFormattedDrawData)
+    const latest = await getAllLatestDraws()
     const latestDrawDates = new Map<string, string>()
 
     for (const { game, draw_date } of latest) {
@@ -117,27 +126,29 @@ export const getGameNames = async (status: GameStatus): Promise<string[]> => {
 }
 
 /**
- * Fetches the latest draw for every current or discontinued game
+ * Gets the latest draw for every current or discontinued game, cached for LATEST_TTL_MS
  * @param {GameStatus} status
  * @returns {Promise<DrawData[]>} The latest draws with their dates converted to ISO 8601
  */
 export const getFormattedLatestDraws = async (status: GameStatus): Promise<DrawData[]> => {
-  const [latest, games] = await Promise.all([fetchJson<DrawData[]>('/latest'), getGameNames(status)])
-  return latest.filter(draw => games.includes(draw.game)).map(getFormattedDrawData)
+  const [latest, games] = await Promise.all([getAllLatestDraws(), getGameNames(status)])
+  return latest.filter(draw => games.includes(draw.game))
 }
 
 /**
- * Fetches the latest draw for one game
+ * Fetches the latest draw for one game, cached for LATEST_TTL_MS
  * @param {string} game A valid game name, e.g. 'Lotto649'
  * @returns {Promise<DrawData>} The latest draw with its dates converted to ISO 8601
  * @throws {ApiError} 404 if the Atlantic Lottery API returns no draw for the game
  */
-export const getFormattedLatestDraw = async (game: string): Promise<DrawData> => {
-  const data = await fetchJson<DrawData[]>(`/latest/${game}`)
+export const getFormattedLatestDraw = (game: string): Promise<DrawData> => {
+  return cached(`latest:${game}`, LATEST_TTL_MS, async () => {
+    const data = await fetchJson<DrawData[]>(`/latest/${game}`)
 
-  if (!data[0]) throw new ApiError(404, `No latest ${game} draw found.`)
+    if (!data[0]) throw new ApiError(404, `No latest ${game} draw found.`)
 
-  return getFormattedDrawData(data[0])
+    return getFormattedDrawData(data[0])
+  })
 }
 
 /**
@@ -155,6 +166,15 @@ export const getFormattedDrawDates = (game: string): Promise<string[]> => {
 }
 
 /**
+ * How long a draw is cached: draws from the last RECENT_DRAW_WINDOW_MS may still be edited, so they're cached for less
+ * @param {string} date Draw date formatted as YYYY-MM-DD
+ * @returns {number} RECENT_DRAW_TTL_MS or PAST_DRAW_TTL_MS
+ */
+export const getDrawTtlMs = (date: string): number => {
+  return Date.now() - Date.parse(date) < RECENT_DRAW_WINDOW_MS ? RECENT_DRAW_TTL_MS : PAST_DRAW_TTL_MS
+}
+
+/**
  * Fetches and formats one draw, cached because past draw results rarely change.
  * Draws from the last RECENT_DRAW_WINDOW_MS are cached for less time because they may still be edited.
  * @param {string} game A valid game name, e.g. 'Lotto649'
@@ -163,10 +183,7 @@ export const getFormattedDrawDates = (game: string): Promise<string[]> => {
  * @throws {ApiError} 404 if the Atlantic Lottery API returns no draw for that date
  */
 export const getFormattedDraw = (game: string, date: string): Promise<DrawData> => {
-  const isRecent = Date.now() - Date.parse(date) < RECENT_DRAW_WINDOW_MS
-  const ttlMs = isRecent ? RECENT_DRAW_TTL_MS : PAST_DRAW_TTL_MS
-
-  return cached(`draw:${game}:${date}`, ttlMs, async () => {
+  return cached(`draw:${game}:${date}`, getDrawTtlMs(date), async () => {
     const data = await fetchJson<DrawData[]>(`/draw/${game}/${date}`)
 
     if (!data[0]) throw new ApiError(404, `No ${game} draw found for ${date}.`)

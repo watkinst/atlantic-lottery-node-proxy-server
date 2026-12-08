@@ -47,5 +47,6 @@ export const errorHandler = (error: unknown, req: Request, res: Response, next: 
 
   if (statusCode >= 500) console.error(`${req.method} ${req.originalUrl} failed:`, error)
 
-  res.status(statusCode).json({ error: message })
+  // Errors are often temporary (e.g. the Atlantic Lottery API being down), so browsers and CDNs shouldn't reuse them
+  res.status(statusCode).set('Cache-Control', 'no-store').json({ error: message })
 }

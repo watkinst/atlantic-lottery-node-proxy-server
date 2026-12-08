@@ -37,7 +37,7 @@ export const createApp = ({
 
   // Registered before the rate limiter, so hosting platforms' health checks are never limited
   app.get('/health', (_req, res) => {
-    res.json({ status: 'ok' })
+    res.set('Cache-Control', 'no-store').json({ status: 'ok' })
   })
 
   app.use(rateLimit({
