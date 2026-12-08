@@ -1,13 +1,14 @@
 import { ApiError } from './api-error'
 import { cached } from './cache'
 import {
+  DISCONTINUED_AFTER_MS,
   DRAW_DATES_TTL_MS,
+  GAMES_TTL_MS,
   PAST_DRAW_TTL_MS,
   RECENT_DRAW_TTL_MS,
   RECENT_DRAW_WINDOW_MS,
   UPSTREAM_TIMEOUT_MS,
-  URL_BASE,
-  VALID_GAMES_TTL_MS
+  URL_BASE
 } from './config'
 import { getDateAsISOString } from './dates'
 import { DrawData } from './models/draw-data'
@@ -66,24 +67,63 @@ export const getFormattedDrawData = (drawData: DrawData): DrawData => {
   }
 }
 
+/** Whether a game is still drawn, or has had no draw for DISCONTINUED_AFTER_MS */
+export type GameStatus = 'current' | 'discontinued'
+
+export interface GameSummary {
+  game: string
+  status: GameStatus
+  latest_draw_date: string
+}
+
 /**
- * Gets the names of the games the Atlantic Lottery API currently has results for, cached for VALID_GAMES_TTL_MS
- * @returns {Promise<string[]>} Game names in alphabetical order, e.g. ['Atlantic49', 'Bucko', ...]
+ * Works out whether a game is current or discontinued from the date of its latest draw
+ * @param {string} latestDrawDate ISO 8601 date of the game's latest draw
+ * @param {number} [now] The current time in milliseconds
+ * @returns {GameStatus} 'discontinued' if the draw was more than DISCONTINUED_AFTER_MS ago, otherwise 'current'
  */
-export const getValidGames = (): Promise<string[]> => {
-  return cached('valid_games', VALID_GAMES_TTL_MS, async () => {
-    const latest = await fetchJson<DrawData[]>('/latest')
-    return [...new Set(latest.map(draw => draw.game))].sort()
+export const getGameStatus = (latestDrawDate: string, now: number = Date.now()): GameStatus => {
+  return now - Date.parse(latestDrawDate) > DISCONTINUED_AFTER_MS ? 'discontinued' : 'current'
+}
+
+/**
+ * Gets every game the Atlantic Lottery API has results for, with its status, cached for GAMES_TTL_MS.
+ * Games come from the API, so new ones are supported automatically.
+ * @returns {Promise<GameSummary[]>} Games in alphabetical order
+ */
+export const getGames = (): Promise<GameSummary[]> => {
+  return cached('games', GAMES_TTL_MS, async () => {
+    const latest = (await fetchJson<DrawData[]>('/latest')).map(getFormattedDrawData)
+    const latestDrawDates = new Map<string, string>()
+
+    for (const { game, draw_date } of latest) {
+      const known = latestDrawDates.get(game)
+      if (!known || Date.parse(draw_date) > Date.parse(known)) latestDrawDates.set(game, draw_date)
+    }
+
+    return [...latestDrawDates]
+      .map(([game, latestDrawDate]) => ({ game, status: getGameStatus(latestDrawDate), latest_draw_date: latestDrawDate }))
+      .sort((a, b) => (a.game < b.game ? -1 : 1))
   })
 }
 
 /**
- * Fetches the latest draw for every game
+ * Gets the names of the current or discontinued games
+ * @param {GameStatus} status
+ * @returns {Promise<string[]>} Game names in alphabetical order, e.g. ['Atlantic49', 'Bucko', ...]
+ */
+export const getGameNames = async (status: GameStatus): Promise<string[]> => {
+  return (await getGames()).filter(game => game.status === status).map(game => game.game)
+}
+
+/**
+ * Fetches the latest draw for every current or discontinued game
+ * @param {GameStatus} status
  * @returns {Promise<DrawData[]>} The latest draws with their dates converted to ISO 8601
  */
-export const getFormattedLatestDraws = async (): Promise<DrawData[]> => {
-  const latest = await fetchJson<DrawData[]>('/latest')
-  return latest.map(getFormattedDrawData)
+export const getFormattedLatestDraws = async (status: GameStatus): Promise<DrawData[]> => {
+  const [latest, games] = await Promise.all([fetchJson<DrawData[]>('/latest'), getGameNames(status)])
+  return latest.filter(draw => games.includes(draw.game)).map(getFormattedDrawData)
 }
 
 /**

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it, mock } from 'node:test'
 import { ApiError } from './api-error'
-import { fetchJson } from './atlantic-lottery-api'
+import { fetchJson, getGameStatus } from './atlantic-lottery-api'
 import { URL_BASE } from './config'
 
 /**
@@ -67,5 +67,18 @@ describe('fetchJson', () => {
     stubFetch(async () => { throw networkError })
 
     await assert.rejects(fetchJson('/latest'), (error: unknown) => (error as Error).cause === networkError)
+  })
+})
+
+describe('getGameStatus', () => {
+  const DAY_MS = 24 * 60 * 60 * 1000
+  const LATEST_DRAW = '2024-12-07T23:29:59.000-04:00'
+
+  it('treats a game drawn in the last 90 days as current', () => {
+    assert.equal(getGameStatus(LATEST_DRAW, Date.parse(LATEST_DRAW) + 90 * DAY_MS), 'current')
+  })
+
+  it('treats a game with no draw for more than 90 days as discontinued', () => {
+    assert.equal(getGameStatus(LATEST_DRAW, Date.parse(LATEST_DRAW) + 90 * DAY_MS + 1), 'discontinued')
   })
 })

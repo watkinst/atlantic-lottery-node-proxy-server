@@ -14,6 +14,12 @@ const realFetch = globalThis.fetch
 // Draw dates in Atlantic time (UTC-04:00 in December), newest first
 const DRAW_DATES = ['2024-12-07', '2024-12-04', '2024-11-30']
 
+// The tests run as if it were this time, so the draws above are recent
+const NOW = Date.parse('2024-12-10T12:00:00-04:00')
+
+// A game whose last draw was long ago. Like some real discontinued games, it has no list of draw dates.
+const DISCONTINUED_DRAW_DATE = '2016-08-24'
+
 /**
  * Starts a server for an app on a free port
  * @param {Express} app The app to serve
@@ -64,12 +70,16 @@ const drawFixture = (game: string, date: string): DrawData => ({
  * @returns {unknown} The response body, or undefined for a 404
  */
 const upstreamResponse = (path: string): unknown => {
-  if (path === '/latest') return [drawFixture('Lotto649', DRAW_DATES[0]), drawFixture('LottoMax', DRAW_DATES[1])]
+  if (path === '/latest') {
+    return [drawFixture('Lotto649', DRAW_DATES[0]), drawFixture('LottoMax', DRAW_DATES[1]), drawFixture('ShaBam', DISCONTINUED_DRAW_DATE)]
+  }
   if (path === '/latest/Lotto649') return [drawFixture('Lotto649', DRAW_DATES[0])]
+  if (path === '/latest/ShaBam') return [drawFixture('ShaBam', DISCONTINUED_DRAW_DATE)]
   if (path === '/draw_dates/Lotto649') return { draw_dates: DRAW_DATES.map(date => ({ draw_date: toApiDate(date) })) }
+  if (path === '/draw_dates/ShaBam') return { draw_dates: [] }
 
-  const drawMatch = /^\/draw\/Lotto649\/(.+)$/.exec(path)
-  if (drawMatch) return [drawFixture('Lotto649', drawMatch[1])]
+  const drawMatch = /^\/draw\/(Lotto649|ShaBam)\/(.+)$/.exec(path)
+  if (drawMatch) return [drawFixture(drawMatch[1], drawMatch[2])]
 
   return undefined
 }
@@ -104,6 +114,7 @@ describe('app', () => {
   })
 
   beforeEach(() => {
+    mock.timers.enable({ apis: ['Date'], now: NOW })
     clearCache()
     upstreamCalls = []
     upstreamFails = false
@@ -123,6 +134,7 @@ describe('app', () => {
 
   afterEach(() => {
     mock.restoreAll()
+    mock.timers.reset()
   })
 
   describe('headers', () => {
@@ -182,8 +194,21 @@ describe('app', () => {
     })
   })
 
+  describe('GET /games', () => {
+    it('lists every game with its status and latest draw date', async () => {
+      const { status, body } = await get('/games')
+
+      assert.equal(status, 200)
+      assert.deepEqual(body, [
+        { game: 'Lotto649', status: 'current', latest_draw_date: '2024-12-07T23:29:59.000-04:00' },
+        { game: 'LottoMax', status: 'current', latest_draw_date: '2024-12-04T23:29:59.000-04:00' },
+        { game: 'ShaBam', status: 'discontinued', latest_draw_date: '2016-08-24T23:29:59.000-04:00' }
+      ])
+    })
+  })
+
   describe('GET /latest', () => {
-    it('returns the latest draws with dates converted to ISO 8601', async () => {
+    it('returns the latest draws of current games, with dates converted to ISO 8601', async () => {
       const { status, body } = await get('/latest')
 
       assert.equal(status, 200)
@@ -206,6 +231,13 @@ describe('app', () => {
       assert.equal(status, 400)
       assert.equal(body.error, 'Invalid game! Please use one of: Lotto649, LottoMax.')
     })
+
+    it('rejects a discontinued game, naming the endpoint to use instead', async () => {
+      const { status, body } = await get('/latest/ShaBam')
+
+      assert.equal(status, 400)
+      assert.equal(body.error, 'Invalid game! ShaBam is discontinued: use /discontinued/latest/ShaBam.')
+    })
   })
 
   describe('GET /draw_dates/:game', () => {
@@ -223,6 +255,13 @@ describe('app', () => {
 
       assert.equal(status, 200)
       assert.equal(body.draw_date, '2024-12-04T23:29:59.000-04:00')
+    })
+
+    it('rejects a date in the wrong format', async () => {
+      const { status, body } = await get('/draw/Lotto649/Dec-4-2024')
+
+      assert.equal(status, 400)
+      assert.equal(body.error, 'Invalid date! Please use the format YYYY-MM-DD.')
     })
 
     it('rejects a date that is not a draw date', async () => {
@@ -264,6 +303,49 @@ describe('app', () => {
 
       assert.equal(status, 400)
       assert.equal(body.error, 'Invalid draw count! There are 3 Lotto649 draws available.')
+    })
+  })
+
+  describe('discontinued games', () => {
+    it('lists the latest draws of discontinued games only', async () => {
+      const { status, body } = await get('/discontinued/latest')
+
+      assert.equal(status, 200)
+      assert.deepEqual(body.map((draw: DrawData) => draw.game), ['ShaBam'])
+    })
+
+    it("returns a discontinued game's latest draw", async () => {
+      const { status, body } = await get('/discontinued/latest/ShaBam')
+
+      assert.equal(status, 200)
+      assert.equal(body.draw_date, '2016-08-24T23:29:59.000-04:00')
+    })
+
+    it('rejects a current game, naming the endpoint to use instead', async () => {
+      const { status, body } = await get('/discontinued/draw_dates/Lotto649')
+
+      assert.equal(status, 400)
+      assert.equal(body.error, 'Invalid game! Lotto649 is a current game: use /draw_dates/Lotto649.')
+    })
+
+    it('returns a draw by date when the game has no list of draw dates', async () => {
+      const { status, body } = await get('/discontinued/draw/ShaBam/2016-08-24')
+
+      assert.equal(status, 200)
+      assert.equal(body.game, 'ShaBam')
+    })
+
+    it('explains that recent draws cannot be counted without a list of draw dates', async () => {
+      const { status, body } = await get('/discontinued/draws/ShaBam/2')
+
+      assert.equal(status, 404)
+      assert.match(body.error, /no list of ShaBam draw dates/)
+    })
+
+    it('treats a game as discontinued once its latest draw is more than 90 days old', async () => {
+      mock.timers.setTime(Date.parse('2025-03-08T00:00:00-04:00')) // 91 days after Lotto649's latest draw
+
+      assert.deepEqual((await get('/discontinued/latest')).body.map((draw: DrawData) => draw.game), ['Lotto649', 'LottoMax', 'ShaBam'])
     })
   })
 

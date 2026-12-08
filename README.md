@@ -35,14 +35,14 @@ The server reads these environment variables:
 | `PORT` | `3001` | The port to listen on (e.g. `PORT=8080 npm start`) |
 | `TRUST_PROXY` | `0` | The number of proxies in front of the server, such as a hosting platform's load balancer. See [Deployment](#deployment). |
 
-There are 5 simplified endpoints available:
+There are 5 simplified endpoints for current games:
 
 1. `/latest` 
-     - Returns latest results for all games
+     - Returns latest results for all current games
 
 1. `/latest/:game`
      - Returns latest results for a specific game
-     - Valid `:game` values are the games the Atlantic Lottery API currently has results for (e.g. Lotto649, LottoMax, DailyGrand), so new games are supported automatically
+     - Valid `:game` values are the current games the Atlantic Lottery API has results for (e.g. Lotto649, LottoMax30, DailyGrand), so new games are supported automatically. `/games` lists them.
      - Using an invalid game value will return an error message showing the list of valid game values
 
 1. `/draw_dates/:game`
@@ -57,6 +57,30 @@ There are 5 simplified endpoints available:
       - Returns results for the most recent draws of a specific game, newest first
       - Count must be a positive integer and represents the number of draws to return results for
       - Using an invalid count value, or one larger than the number of draws available, will return an error message
+
+### Games
+`/games` lists every game the Atlantic Lottery API has results for, with its status and the date of its latest draw:
+```json
+[
+  { "game": "Lotto649", "status": "current", "latest_draw_date": "2026-12-05T23:29:59.000-04:00" },
+  { "game": "LottoMax", "status": "discontinued", "latest_draw_date": "2026-04-10T23:29:59.000-03:00" }
+]
+```
+
+A game is **discontinued** if it hasn't been drawn for 90 days. For example, Lotto Max's results moved from `LottoMax` to `LottoMax30` when the game changed in April 2026. If a game resumes, it becomes current again.
+
+### Discontinued games
+The endpoints above only accept current games. The same endpoints for discontinued games start with `/discontinued`:
+
+- `/discontinued/latest`
+- `/discontinued/latest/:game`
+- `/discontinued/draw_dates/:game`
+- `/discontinued/draw/:game/:date`
+- `/discontinued/draws/:game/:count`
+
+Using a game with the wrong set of endpoints returns an error naming the right one, e.g. `/latest/LottoMax` returns `Invalid game! LottoMax is discontinued: use /discontinued/latest/LottoMax.`
+
+For some discontinued games, such as ShaBam and Pik4, the Atlantic Lottery API no longer lists draw dates. `/draw_dates` returns an empty list for them, but `/discontinued/draw/:game/:date` still returns a draw for any date it was held, and `/discontinued/draws` returns an error because there's no list of dates to count from.
 
 `/health` returns `{ "status": "ok" }` when the server is running. It doesn't call the Atlantic Lottery API and isn't rate limited, so hosting platforms and uptime monitors can use it as a health check.
 
@@ -111,12 +135,12 @@ Dates in draw results are ISO 8601 strings in the draw's local time, including i
 
 `GET /latest/Nope`
 ```json
-{ "error": "Invalid game! Please use one of: Atlantic49, Bucko, DailyGrand, HitorMiss, KenoAtlantic, Lotto4, Lotto649, LottoMax, LottoMax30, Pik4, PokerLotto, SalsaBingo, ShaBam, TWIST30." }
+{ "error": "Invalid game! Please use one of: Atlantic49, Bucko, DailyGrand, HitorMiss, KenoAtlantic, Lotto4, Lotto649, LottoMax30, PokerLotto, SalsaBingo, TWIST30." }
 ```
 
 ### Errors
 Errors are returned as JSON in the format `{ "error": "message" }` with a matching HTTP status code:
-- `400` for invalid request values (game, date or count)
+- `400` for invalid request values (game, date or count), including a current game on a `/discontinued` endpoint or the reverse
 - `404` for an endpoint not listed above, or results the Atlantic Lottery API could not find
 - `429` if a client exceeds the rate limit. The `Retry-After` header gives the number of seconds to wait.
 - `502` if the Atlantic Lottery API could not be reached or returned an error
