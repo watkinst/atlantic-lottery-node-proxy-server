@@ -35,6 +35,7 @@ The server reads these environment variables:
 | `PORT` | `3001` | The port to listen on (e.g. `PORT=8080 npm start`) |
 | `TRUST_PROXY` | `0` | The number of proxies in front of the server, such as a hosting platform's load balancer. See [Deployment](#deployment). |
 
+### Endpoints
 There are 5 simplified endpoints for current games:
 
 1. `/latest` 
@@ -82,13 +83,13 @@ Using a game with the wrong set of endpoints returns an error naming the right o
 
 For some discontinued games, such as ShaBam and Pik4, the Atlantic Lottery API no longer lists draw dates. `/draw_dates` returns an empty list for them, but `/discontinued/draw/:game/:date` still returns a draw for any date it was held, and `/discontinued/draws` returns an error because there's no list of dates to count from.
 
+### Health check
 `/health` returns `{ "status": "ok" }` when the server is running. It doesn't call the Atlantic Lottery API and isn't rate limited, so hosting platforms and uptime monitors can use it as a health check.
 
-Responses over 1 KB are compressed with Brotli or gzip for clients that accept it, which includes all browsers. The JSON is the same once decompressed, and clients that don't accept compression get it uncompressed.
-
-Each client IP may make up to 60 requests a minute. Responses include `RateLimit` and `RateLimit-Policy` headers showing the limit and how many requests remain.
-
-Dates in draw results are ISO 8601 strings in the draw's local time, including its UTC offset (e.g. `2021-05-28T23:29:59.000-03:00`).
+### Responses
+- **Dates** in draw results are ISO 8601 strings in the draw's local time, including its UTC offset (e.g. `2021-05-28T23:29:59.000-03:00`).
+- **Compression:** responses over 1 KB are compressed with Brotli or gzip for clients that accept it, which includes all browsers. The JSON is the same once decompressed, and clients that don't accept compression get it uncompressed.
+- **Rate limiting:** each client IP may make up to 60 requests a minute. Responses include `RateLimit` and `RateLimit-Policy` headers showing the limit and how many requests remain.
 
 ### Examples
 `GET /draw_dates/Lotto649`
