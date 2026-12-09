@@ -1,6 +1,6 @@
 {
   "name": "atlantic-lottery-node-proxy-server",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "CORS-friendly REST proxy for Atlantic Lottery winning numbers (Lotto 6/49, Lotto Max, Daily Grand and more)",
   "repository": {
     "type": "git",
