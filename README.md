@@ -37,6 +37,7 @@ The server reads these environment variables:
 |---|---|---|
 | `PORT` | `3001` | The port to listen on (e.g. `PORT=8080 npm start`) |
 | `TRUST_PROXY` | `0` | The number of proxies in front of the server, such as a hosting platform's load balancer. See [Deployment](#deployment). |
+| `PRELOAD_GAMES` | none | Games to keep in the cache, as a comma-separated list (e.g. `LottoMax30,Lotto649`), so the first request for their draws is fast. See [Deployment](#deployment). |
 
 ### Endpoints
 There are 5 simplified endpoints for current games:
@@ -167,7 +168,7 @@ The server runs on any host that supports Node.js apps, such as Render, Fly.io, 
 - **Build command:** `npm ci && npm run build`. Some hosts install dependencies automatically, in which case `npm run build` is enough.
 - **Start command:** `npm run start:prod`. Don't use `npm start` in production: it uses tsx, a development dependency.
 - **Health check path:** `/health`
-- **Environment variables:** most hosts set `PORT` automatically. Set `TRUST_PROXY` yourself, as below.
+- **Environment variables:** most hosts set `PORT` automatically. Set `TRUST_PROXY` yourself, as below, and `PRELOAD_GAMES` to the games your site shows.
 
 > [!IMPORTANT]
 > Set `TRUST_PROXY` to the number of proxies in front of the server. That's usually `1` for a host's load balancer, plus `1` if a CDN such as Cloudflare is also in front of it. DigitalOcean App Platform needs `2`, because it routes every request through Cloudflare and then its own load balancer.
@@ -178,7 +179,7 @@ The server runs on any host that supports Node.js apps, such as Render, Fly.io, 
 
 When the host stops the server, for example to deploy a new version, it sends `SIGTERM`. The server then stops accepting connections, lets the requests in progress finish (for up to 10 seconds), and exits.
 
-The cache is kept in memory, so it starts empty whenever the server restarts. The first request for a game's recent draws then makes one request to the Atlantic Lottery API per draw, which can take several seconds. Hosts that stop the server when it's idle, such as free plans on Render, restart it often, so a plan that keeps it running gives faster responses.
+The cache is kept in memory, so it starts empty whenever the server restarts. The first request for a game's recent draws then makes one request to the Atlantic Lottery API per draw, which can take several seconds. To avoid that wait, set `PRELOAD_GAMES` to the games your site shows: the server then loads their draw dates and draws into the cache when it starts, and refreshes them every 5 minutes, fetching only what has expired. Four games take about 15 seconds to load, and the server answers requests meanwhile. Hosts that stop the server when it's idle, such as free plans on Render, restart it often, so a plan that keeps it running gives faster responses.
 
 ## Development
 - `npm test` runs the tests with Node's built-in test runner. The route tests use a fake Atlantic Lottery API, so they don't need network access.
@@ -187,12 +188,13 @@ The cache is kept in memory, so it starts empty whenever the server restarts. Th
 ### Project structure
 | File | Contents |
 |---|---|
-| `src/server.ts` | Entry point: starts the server and the cache sweep, and shuts down cleanly |
+| `src/server.ts` | Entry point: starts the server, the cache sweep and preloading, and shuts down cleanly |
 | `src/app.ts` | Creates the Express app (CORS header, health check, rate limiting, routes, error handling) |
 | `src/routes.ts` | The endpoints and their request validation |
 | `src/atlantic-lottery-api.ts` | Requests to the Atlantic Lottery API, response formatting and caching |
-| `src/config.ts` | Port, proxy and rate limit settings, Atlantic Lottery API URL, timeouts and cache durations |
+| `src/config.ts` | Port, proxy, rate limit and preload settings, Atlantic Lottery API URL, timeouts and cache durations |
 | `src/cache.ts` | In-memory cache with expiry, which serves expired data if the Atlantic Lottery API fails |
+| `src/preload.ts` | Loads the `PRELOAD_GAMES` into the cache and keeps them there |
 | `src/concurrency.ts` | Runs async work with a limit on how many run at once |
 | `src/dates.ts` | Converts Atlantic Lottery API dates to ISO 8601 |
 | `src/api-error.ts` | Error type that carries an HTTP status code |

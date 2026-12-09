@@ -1,8 +1,10 @@
 import { createApp } from './app'
 import { startCacheSweep } from './cache'
-import { PORT, SHUTDOWN_TIMEOUT_MS } from './config'
+import { PORT, PRELOAD_GAMES, SHUTDOWN_TIMEOUT_MS } from './config'
+import { startPreloading } from './preload'
 
 startCacheSweep()
+startPreloading(PRELOAD_GAMES)
 
 const server = createApp().listen(PORT, () => console.log(`http://localhost:${PORT}`))
 

@@ -24,6 +24,15 @@ export const PAST_DRAW_TTL_MS = DAY_MS
 export const RECENT_DRAW_WINDOW_MS = 7 * DAY_MS
 export const CACHE_SWEEP_INTERVAL_MS = 10 * MINUTE_MS
 
+// Games whose draw dates and draws are loaded into the cache when the server starts, and kept there, so the first
+// request for them doesn't wait on one Atlantic Lottery API request per draw. A comma-separated list, e.g.
+// 'LottoMax30,Lotto649'. None by default.
+export const PRELOAD_GAMES = (process.env.PRELOAD_GAMES ?? '').split(',').map(game => game.trim()).filter(Boolean)
+
+// How often the preloaded games are refreshed. Only what has expired is fetched again, so this is cheap: shorter than
+// RECENT_DRAW_TTL_MS, so the newest draws are rarely missing from the cache for long.
+export const PRELOAD_INTERVAL_MS = 5 * MINUTE_MS
+
 // If the Atlantic Lottery API fails, cached data that expired less than this long ago is served in place of an error
 export const STALE_IF_ERROR_MS = DAY_MS
 
