@@ -5,6 +5,8 @@
 
 CORS-friendly REST proxy for Atlantic Lottery winning numbers (Lotto 6/49, Lotto Max, Daily Grand and more), with simpler endpoints, ISO 8601 dates and caching.
 
+Used by **[Lotto Stats](https://lottery.tdub.ca)** ([source](https://github.com/watkinst/lotto-stats)), a site with results, statistics, a ticket check and a draw simulator for Atlantic Canada's lotteries, in English and French.
+
 > This is an unofficial project. It is not affiliated with or endorsed by Atlantic Lottery.
 
 ## Why?
