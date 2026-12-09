@@ -168,9 +168,11 @@ The server runs on any host that supports Node.js apps, such as Render, Fly.io, 
 - **Environment variables:** most hosts set `PORT` automatically. Set `TRUST_PROXY` yourself, as below.
 
 > [!IMPORTANT]
-> Set `TRUST_PROXY` to the number of proxies in front of the server: `1` on hosts that put a load balancer in front of the app, which includes all of the above, or `2` if Cloudflare's proxy is also in front of it.
+> Set `TRUST_PROXY` to the number of proxies in front of the server. That's usually `1` for a host's load balancer, plus `1` if a CDN such as Cloudflare is also in front of it. DigitalOcean App Platform needs `2`, because it routes every request through Cloudflare and then its own load balancer.
 >
-> If it's too low, every request appears to come from the load balancer, so all clients share one rate limit of 60 requests a minute and everyone starts getting `429` errors once the site is busy. If it's too high, clients can avoid the rate limit by sending a made-up `X-Forwarded-For` header.
+> If it's too low, requests appear to come from the proxies rather than the clients, so many clients share one rate limit of 60 requests a minute and start getting `429` errors once the site is busy. If it's too high, clients can avoid the rate limit by sending a made-up `X-Forwarded-For` header.
+>
+> To check it, compare the `pk` value in a response's `RateLimit-Policy` header from two different networks, such as Wi-Fi and a phone's mobile data. It's a hash of the address the rate limit counts, so it should differ between networks and stay the same for repeat requests from one of them. Only compare responses that reached the server: a CDN replays the headers of whichever response it cached (with Cloudflare, check for `cf-cache-status: MISS`).
 
 When the host stops the server, for example to deploy a new version, it sends `SIGTERM`. The server then stops accepting connections, lets the requests in progress finish (for up to 10 seconds), and exits.
 

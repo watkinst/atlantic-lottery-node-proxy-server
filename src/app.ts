@@ -40,19 +40,6 @@ export const createApp = ({
     res.set('Cache-Control', 'no-store').json({ status: 'ok' })
   })
 
-  // TEMPORARY: shows which addresses reach the app behind the hosting platform's proxies, to set up rate limiting. Remove once done.
-  app.get('/debug-ip', (req, res) => {
-    res.set('Cache-Control', 'no-store').json({
-      ip: req.ip,
-      ips: req.ips,
-      socket: req.socket.remoteAddress,
-      'x-forwarded-for': req.get('x-forwarded-for') ?? null,
-      'do-connecting-ip': req.get('do-connecting-ip') ?? null,
-      'cf-connecting-ip': req.get('cf-connecting-ip') ?? null,
-      'x-real-ip': req.get('x-real-ip') ?? null
-    })
-  })
-
   app.use(rateLimit({
     windowMs: RATE_LIMIT_WINDOW_MS,
     limit: rateLimitMaxRequests,
