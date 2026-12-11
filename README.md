@@ -41,6 +41,8 @@ The server reads these environment variables:
 | `REDEPLOY_GAMES` | none | Games to watch, as a comma-separated list, so a site that builds their latest results into its pages is redeployed when the results change. See [Redeploying a site after each draw](#redeploying-a-site-after-each-draw). |
 | `REDEPLOY_APP_ID` | none | The DigitalOcean App Platform app to redeploy |
 | `DIGITALOCEAN_TOKEN` | none | A DigitalOcean token allowed to redeploy that app |
+| `INDEXNOW_SITEMAP_URL` | none | The redeployed site's sitemap, so the pages each redeploy changes can be sent to IndexNow. See [Telling search engines what changed](#telling-search-engines-what-changed). |
+| `INDEXNOW_KEY` | none | The site's IndexNow key |
 
 ### Endpoints
 There are 5 simplified endpoints for current games:
@@ -195,6 +197,14 @@ Every 2 minutes, the server compares each game's latest results with the last on
 
 The server only remembers the results while it runs, so it doesn't redeploy for results that came out while it was restarting. Run only one instance with these set, or each instance will redeploy the site.
 
+#### Telling search engines what changed
+[IndexNow](https://www.indexnow.org) lets a site tell the search engines that use it (Bing and Yandex, and through Bing, DuckDuckGo and Yahoo) that pages have changed, so they show the new results within minutes instead of days. Google doesn't use it. When the site is redeployed, the server can tell IndexNow which pages changed if these are set too:
+
+- `INDEXNOW_SITEMAP_URL`: the site's sitemap, e.g. `https://example.com/sitemap.xml`. Date each page whose content changes with the draws with a `<lastmod>`, as only new pages and pages with a new date are sent.
+- `INDEXNOW_KEY`: a key of 8 to 128 letters, digits and dashes, e.g. from `openssl rand -hex 16`. The site must serve it at its root, in a text file named after the key that holds only the key: `https://example.com/<key>.txt`. That's how IndexNow knows the pages are yours.
+
+When a redeploy starts, the server reads the sitemap, then checks it every minute until the new version is live, and sends IndexNow the pages that are new or have a new `<lastmod>`. If the sitemap hasn't changed after 30 minutes, because the deployment failed or changed no dated page, it sends nothing.
+
 ## Development
 - `npm test` runs the tests with Node's built-in test runner. The route tests use a fake Atlantic Lottery API, so they don't need network access.
 - `npm run typecheck` checks for TypeScript errors. tsx does not type-check, so run this before committing.
@@ -202,14 +212,15 @@ The server only remembers the results while it runs, so it doesn't redeploy for 
 ### Project structure
 | File | Contents |
 |---|---|
-| `src/server.ts` | Entry point: starts the server, the cache sweep, preloading and redeploying, and shuts down cleanly |
+| `src/server.ts` | Entry point: starts the server, the cache sweep, preloading, redeploying and IndexNow, and shuts down cleanly |
 | `src/app.ts` | Creates the Express app (CORS header, health check, rate limiting, routes, error handling) |
 | `src/routes.ts` | The endpoints and their request validation |
 | `src/atlantic-lottery-api.ts` | Requests to the Atlantic Lottery API, response formatting and caching |
-| `src/config.ts` | Port, proxy, rate limit, preload and redeploy settings, Atlantic Lottery API URL, timeouts and cache durations |
+| `src/config.ts` | Port, proxy, rate limit, preload, redeploy and IndexNow settings, Atlantic Lottery API URL, timeouts and cache durations |
 | `src/cache.ts` | In-memory cache with expiry, which serves expired data if the Atlantic Lottery API fails |
 | `src/preload.ts` | Loads the `PRELOAD_GAMES` into the cache and keeps them there |
 | `src/redeploy.ts` | Redeploys a DigitalOcean app when the latest `REDEPLOY_GAMES` results change |
+| `src/indexnow.ts` | Tells IndexNow which pages in the site's sitemap each redeploy changed |
 | `src/concurrency.ts` | Runs async work with a limit on how many run at once |
 | `src/dates.ts` | Converts Atlantic Lottery API dates to ISO 8601 |
 | `src/api-error.ts` | Error type that carries an HTTP status code |

@@ -1,12 +1,24 @@
 import { createApp } from './app'
 import { startCacheSweep } from './cache'
-import { DIGITALOCEAN_TOKEN, PORT, PRELOAD_GAMES, REDEPLOY_APP_ID, REDEPLOY_GAMES, SHUTDOWN_TIMEOUT_MS } from './config'
+import {
+  DIGITALOCEAN_TOKEN,
+  INDEXNOW_KEY,
+  INDEXNOW_SITEMAP_URL,
+  PORT,
+  PRELOAD_GAMES,
+  REDEPLOY_APP_ID,
+  REDEPLOY_GAMES,
+  SHUTDOWN_TIMEOUT_MS
+} from './config'
+import { startIndexNow } from './indexnow'
 import { startPreloading } from './preload'
 import { startRedeploying } from './redeploy'
 
 startCacheSweep()
 startPreloading(PRELOAD_GAMES)
-startRedeploying(REDEPLOY_GAMES, REDEPLOY_APP_ID, DIGITALOCEAN_TOKEN)
+// IndexNow is told what each redeploy changed, so it's only set up when there's something to redeploy
+const notifyIndexNow = REDEPLOY_GAMES.length ? startIndexNow(INDEXNOW_SITEMAP_URL, INDEXNOW_KEY) : undefined
+startRedeploying(REDEPLOY_GAMES, REDEPLOY_APP_ID, DIGITALOCEAN_TOKEN, notifyIndexNow)
 
 const server = createApp().listen(PORT, () => console.log(`http://localhost:${PORT}`))
 

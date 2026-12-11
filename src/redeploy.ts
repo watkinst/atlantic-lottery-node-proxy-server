@@ -80,10 +80,17 @@ export const createRedeployWatcher = (games: string[], deploy: () => Promise<voi
  * @param {string[]} games Game names, e.g. ['LottoMax30', 'Lotto649']
  * @param {string} appId The DigitalOcean app to redeploy
  * @param {string} token A DigitalOcean token allowed to read and update apps
+ * @param {() => Promise<void>} [onDeployStarted] Called, without waiting for it, each time a redeploy starts, e.g. to
+ * tell IndexNow what changed once it's live
  * @returns {NodeJS.Timeout | undefined} The interval timer, or undefined if there's nothing to watch or a setting is
  * missing
  */
-export const startRedeploying = (games: string[], appId: string, token: string): NodeJS.Timeout | undefined => {
+export const startRedeploying = (
+  games: string[],
+  appId: string,
+  token: string,
+  onDeployStarted?: () => Promise<void>
+): NodeJS.Timeout | undefined => {
   if (!games.length) return undefined
 
   if (!appId || !token) {
@@ -91,7 +98,10 @@ export const startRedeploying = (games: string[], appId: string, token: string):
     return undefined
   }
 
-  const watch = createRedeployWatcher(games, () => deployDigitalOceanApp(appId, token))
+  const watch = createRedeployWatcher(games, async () => {
+    await deployDigitalOceanApp(appId, token)
+    void onDeployStarted?.()
+  })
   let running = false
 
   /**

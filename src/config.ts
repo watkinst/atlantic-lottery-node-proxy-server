@@ -61,6 +61,21 @@ export const REDEPLOY_DELAY_MS = 2 * Math.max(LATEST_TTL_MS, DRAW_DATES_TTL_MS, 
 // If the results keep changing, the site is redeployed anyway once this long has passed since the first change
 export const REDEPLOY_MAX_WAIT_MS = 60 * MINUTE_MS
 
+// After each redeploy, the pages that are new or have a new lastmod date in the site's sitemap are sent to IndexNow,
+// which tells the search engines that use it (Bing and Yandex, and through Bing, DuckDuckGo and Yahoo) to fetch them
+// again. INDEXNOW_KEY must also be served at the site's root as a text file named after it and holding only the key,
+// e.g. https://example.com/<key>.txt. Off unless both are set, and only used when redeploying is.
+export const INDEXNOW_SITEMAP_URL = process.env.INDEXNOW_SITEMAP_URL ?? '' // e.g. 'https://example.com/sitemap.xml'
+export const INDEXNOW_KEY = process.env.INDEXNOW_KEY ?? '' // 8 to 128 letters, digits and dashes
+export const INDEXNOW_API_URL = 'https://api.indexnow.org/indexnow'
+
+// After a redeploy starts, the sitemap is checked this often until the new version of the site is live
+export const INDEXNOW_CHECK_INTERVAL_MS = MINUTE_MS
+
+// App Platform usually deploys in a few minutes. If the sitemap hasn't changed after this long, the redeploy either
+// failed or changed no dated page, and nothing is sent.
+export const INDEXNOW_MAX_WAIT_MS = 30 * MINUTE_MS
+
 // If the Atlantic Lottery API fails, cached data that expired less than this long ago is served in place of an error
 export const STALE_IF_ERROR_MS = DAY_MS
 
