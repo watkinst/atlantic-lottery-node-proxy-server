@@ -1,6 +1,13 @@
 const MINUTE_MS = 60 * 1000
 const DAY_MS = 24 * 60 * MINUTE_MS
 
+/**
+ * Reads a comma-separated list of game names from an environment variable
+ * @param {string | undefined} value e.g. 'LottoMax30, Lotto649'
+ * @returns {string[]} e.g. ['LottoMax30', 'Lotto649'], or [] if the variable isn't set
+ */
+const parseGames = (value: string | undefined): string[] => (value ?? '').split(',').map(game => game.trim()).filter(Boolean)
+
 export const PORT = Number(process.env.PORT) || 3001
 
 // Number of proxies (e.g. a hosting platform's load balancer) in front of the server. Express needs this
@@ -27,11 +34,32 @@ export const CACHE_SWEEP_INTERVAL_MS = 10 * MINUTE_MS
 // Games whose draw dates and draws are loaded into the cache when the server starts, and kept there, so the first
 // request for them doesn't wait on one Atlantic Lottery API request per draw. A comma-separated list, e.g.
 // 'LottoMax30,Lotto649'. None by default.
-export const PRELOAD_GAMES = (process.env.PRELOAD_GAMES ?? '').split(',').map(game => game.trim()).filter(Boolean)
+export const PRELOAD_GAMES = parseGames(process.env.PRELOAD_GAMES)
 
 // How often the preloaded games are refreshed. Only what has expired is fetched again, so this is cheap: shorter than
 // RECENT_DRAW_TTL_MS, so the newest draws are rarely missing from the cache for long.
 export const PRELOAD_INTERVAL_MS = 5 * MINUTE_MS
+
+// Games whose latest results are watched, so that a static site that builds them into its pages can be rebuilt when
+// they change: after a draw, and when the next jackpot is announced. A comma-separated list, e.g. 'LottoMax30,Lotto649'.
+// The site is redeployed on DigitalOcean App Platform, so REDEPLOY_APP_ID and DIGITALOCEAN_TOKEN must be set too.
+// Nothing is watched by default.
+export const REDEPLOY_GAMES = parseGames(process.env.REDEPLOY_GAMES)
+export const REDEPLOY_APP_ID = process.env.REDEPLOY_APP_ID ?? '' // From the app's address: cloud.digitalocean.com/apps/<ID>
+export const DIGITALOCEAN_TOKEN = process.env.DIGITALOCEAN_TOKEN ?? '' // A token allowed to read and update apps
+export const DIGITALOCEAN_API_URL = 'https://api.digitalocean.com/v2'
+
+// How often the watched games' latest results are checked: as often as they're refreshed in the cache
+export const REDEPLOY_CHECK_INTERVAL_MS = LATEST_TTL_MS
+
+// How long the results must stay the same before the site is redeployed. The site's build fetches them through this
+// server's cache, and through any CDN in front of it, and each can hold a response for as long as the longest TTL
+// below. After twice that, plus a minute's margin, the build gets only fresh results, and changes that come out
+// together, such as a draw and its prize breakdown, are deployed together.
+export const REDEPLOY_DELAY_MS = 2 * Math.max(LATEST_TTL_MS, DRAW_DATES_TTL_MS, RECENT_DRAW_TTL_MS) + MINUTE_MS
+
+// If the results keep changing, the site is redeployed anyway once this long has passed since the first change
+export const REDEPLOY_MAX_WAIT_MS = 60 * MINUTE_MS
 
 // If the Atlantic Lottery API fails, cached data that expired less than this long ago is served in place of an error
 export const STALE_IF_ERROR_MS = DAY_MS

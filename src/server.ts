@@ -1,10 +1,12 @@
 import { createApp } from './app'
 import { startCacheSweep } from './cache'
-import { PORT, PRELOAD_GAMES, SHUTDOWN_TIMEOUT_MS } from './config'
+import { DIGITALOCEAN_TOKEN, PORT, PRELOAD_GAMES, REDEPLOY_APP_ID, REDEPLOY_GAMES, SHUTDOWN_TIMEOUT_MS } from './config'
 import { startPreloading } from './preload'
+import { startRedeploying } from './redeploy'
 
 startCacheSweep()
 startPreloading(PRELOAD_GAMES)
+startRedeploying(REDEPLOY_GAMES, REDEPLOY_APP_ID, DIGITALOCEAN_TOKEN)
 
 const server = createApp().listen(PORT, () => console.log(`http://localhost:${PORT}`))
 
